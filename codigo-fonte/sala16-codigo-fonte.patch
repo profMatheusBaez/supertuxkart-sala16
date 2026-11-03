@@ -1,0 +1,2345 @@
+diff --git a/data/gui/screens/online/create_server.stkgui b/data/gui/screens/online/create_server.stkgui
+index 1b6245b..b02cadf 100644
+--- a/data/gui/screens/online/create_server.stkgui
++++ b/data/gui/screens/online/create_server.stkgui
+@@ -57,6 +57,8 @@
+                             I18N="Multiplayer game mode" text="Battle"/>
+                     <icon-button id="soccer" width="128" height="128" icon="gui/icons/mode_soccer.png"
+                             I18N="Multiplayer game mode" text="Soccer"/>
++                    <icon-button id="math" width="128" height="128" icon="gui/icons/mode_math.png"
++                            text="Corrida Matematica"/>
+                 </ribbon>
+             </div>
+ 
+@@ -67,6 +69,11 @@
+                 <spinner id="more-options-spinner" proportion="1" wrap_around="true"/>
+             </div>
+ 
++            <div width="100%" height="fit" layout="horizontal-row" >
++                <spinner id="math-op" proportion="1" wrap_around="true"/>
++                <spinner id="math-level" proportion="1" wrap_around="true"/>
++            </div>
++
+             <label id="info" proportion="1" width="100%" align="center" text_align="center" word_wrap="true" text=""/>
+ 
+             <buttonbar id="options" x="0" y="0" width="40%" height="15%" align="center">
+diff --git a/data/gui/screens/race_setup.stkgui b/data/gui/screens/race_setup.stkgui
+index da1013d..cec4337 100644
+--- a/data/gui/screens/race_setup.stkgui
++++ b/data/gui/screens/race_setup.stkgui
+@@ -24,12 +24,28 @@
+         <tiny-header width="100%" text="Select a game mode" align="center" text_align="left" />
+         
+         <spacer height="1%" width="25"/>
+-        <box width="100%" proportion="8" padding="10" layout="vertical-row">
++        <box width="100%" proportion="7" padding="10" layout="vertical-row">
+             <spacer height="5%" width="25" />
+             <ribbon_grid id="gamemode" height="70%" width="95%" label_location="bottom" align="center"
+                                 child_width="96" child_height="96" />
+             <spacer height="5%" width="25" />
+         </box>
++        <spacer height="1%" width="25"/>
++        <div width="100%" height="7%" layout="horizontal-row" align="center">
++            <label id="math_label" proportion="2" height="100%" text_align="right"
++                   text="Contas:"/>
++            <spacer width="10" height="10"/>
++            <spinner id="math_op" proportion="4" height="100%" wrap_around="true"/>
++            <spinner id="math_level" proportion="3" height="100%" wrap_around="true"/>
++            <spacer proportion="1" height="10"/>
++        </div>
++        <spacer height="1%" width="25"/>
++        <div width="100%" height="8%" layout="horizontal-row" align="center">
++            <label id="chosen" proportion="5" height="100%" text_align="right" text=""/>
++            <spacer width="20" height="10"/>
++            <button id="confirm" proportion="2" height="100%" text="Confirmar"/>
++            <spacer width="2%" height="10"/>
++        </div>
+     </div>
+ 
+     <icon-button id="back" x="1%" y="0" height="9%" icon="gui/icons/back.png"/>
+diff --git a/src/config/stk_config.cpp b/src/config/stk_config.cpp
+index 101d709..2415144 100644
+--- a/src/config/stk_config.cpp
++++ b/src/config/stk_config.cpp
+@@ -616,6 +616,12 @@ void STKConfig::getAllData(const XMLNode * root)
+                 m_network_capabilities.insert(cap);
+         }
+     }
++    // Sala16: this build supports the math race (Corrida Matematica)
++    m_network_capabilities.insert("sala16_math");
++    // Sala16 v3: free-for-all battles with 16 players
++    m_network_capabilities.insert("sala16_v3");
++    // Sala16 v6: math race with one kind of problem for the whole race
++    m_network_capabilities.insert("sala16_v6");
+ 
+     // Get the default KartProperties
+     // ------------------------------
+diff --git a/src/config/user_config.hpp b/src/config/user_config.hpp
+index 4495c67..a4beff6 100644
+--- a/src/config/user_config.hpp
++++ b/src/config/user_config.hpp
+@@ -475,6 +475,17 @@ namespace UserConfigParams
+                             "Game mode. 0=standard, 1=time trial, 2=follow "
+                             "the leader, 3=3 strikes, 4=easter egg hunt, "
+                             "5=soccer, 6=ghost replay") );
++    // Sala16 v6: problems of the math race (single player and server
++    // creation): operation 0 = everything mixed, 1-4 = only +, -, x, /;
++    // level 1-10 = only N, 11-19 = up to N (2-10)
++    PARAM_PREFIX IntUserConfigParam          m_math_op
++            PARAM_DEFAULT(  IntUserConfigParam(0, "sala16-math-op",
++                            &m_race_setup_group,
++                            "Sala16: operation of the math race") );
++    PARAM_PREFIX IntUserConfigParam          m_math_level
++            PARAM_DEFAULT(  IntUserConfigParam(1, "sala16-math-level",
++                            &m_race_setup_group,
++                            "Sala16: level of the math race") );
+     PARAM_PREFIX StringUserConfigParam m_default_kart
+             PARAM_DEFAULT( StringUserConfigParam("tux", "kart",
+                            "Kart to select by default (the last used kart)") );
+@@ -915,7 +926,7 @@ namespace UserConfigParams
+         PARAM_DEFAULT(BoolUserConfigParam(true, "ipv6-lan",
+         &m_network_group, "Enable IPv6 LAN server discovery."));
+     PARAM_PREFIX IntUserConfigParam m_max_players
+-        PARAM_DEFAULT(IntUserConfigParam(8, "max-players",
++        PARAM_DEFAULT(IntUserConfigParam(16, "max-players",
+         &m_network_group, "Maximum number of players on the server "
+         "(for gui server creation."));
+      PARAM_PREFIX IntUserConfigParam m_timer_sync_difference_tolerance
+diff --git a/src/input/input_manager.cpp b/src/input/input_manager.cpp
+index 99cff96..7d03762 100644
+--- a/src/input/input_manager.cpp
++++ b/src/input/input_manager.cpp
+@@ -43,6 +43,7 @@
+ #include "network/protocols/client_lobby.hpp"
+ #include "network/rewind_manager.hpp"
+ #include "physics/physics.hpp"
++#include "race/math_race.hpp"
+ #include "race/history.hpp"
+ #include "replay/replay_recorder.hpp"
+ #include "states_screens/kart_selection.hpp"
+@@ -639,6 +640,10 @@ void InputManager::dispatchInput(Input::InputType type, int deviceID,
+         return;
+     }
+ 
++    // Sala16 math race: number keys answer the problem on screen
++    if (type == Input::IT_KEYBOARD && MathRace::handleKey(button, value))
++        return;
++
+     StateManager::ActivePlayer*   player = NULL;
+     PlayerAction    action;
+     bool action_found = m_device_manager->translateInput(type, deviceID,
+diff --git a/src/items/powerup.cpp b/src/items/powerup.cpp
+index 161aa8f..ad4b837 100644
+--- a/src/items/powerup.cpp
++++ b/src/items/powerup.cpp
+@@ -34,6 +34,8 @@
+ #include "network/network_string.hpp"
+ #include "network/rewind_manager.hpp"
+ #include "physics/triangle_mesh.hpp"
++#include "race/math_race.hpp"
++#include "race/race_manager.hpp"
+ #include "tracks/track.hpp"
+ #include "utils/string_utils.hpp"
+ #include "utils/log.hpp" //TODO: remove after debugging is done
+@@ -280,7 +282,20 @@ void Powerup::use()
+     m_number--;
+     World *world = World::getWorld();
+     ItemManager* im = Track::getCurrentTrack()->getItemManager();
+-    switch (m_type)
++    // Sala16 math race: multiplication (turbo for everybody) and division
++    // (slows everybody else) use the slots of switch and parachute
++    if (RaceManager::get()->isMathMode() &&
++        (m_type == PowerupManager::POWERUP_SWITCH ||
++         m_type == PowerupManager::POWERUP_PARACHUTE))
++    {
++        MathRace::usePowerup(m_kart, m_type);
++        if (!has_played_sound && m_sound_use)
++        {
++            m_sound_use->setPosition(m_kart->getXYZ());
++            m_sound_use->play();
++        }
++    }
++    else switch (m_type)
+     {
+     case PowerupManager::POWERUP_ZIPPER:
+         m_kart->handleZipper(NULL, true);
+@@ -570,6 +585,13 @@ void Powerup::hitBonusBox(const ItemState &item_state)
+     random_number ^= (random_number >> 16);
+     random_number ^= (random_number >> 8);
+ 
++    // Sala16 math race: every box is a problem (+, -, x or /)
++    if (RaceManager::get()->isMathMode())
++    {
++        MathRace::hitBonusBox(m_kart, this, random_number);
++        return;
++    }
++
+     new_powerup = powerup_manager->getRandomPowerup(position, &n, 
+                                                     random_number);
+ 
+diff --git a/src/karts/controller/local_player_controller.cpp b/src/karts/controller/local_player_controller.cpp
+index cc0bda8..f506168 100644
+--- a/src/karts/controller/local_player_controller.cpp
++++ b/src/karts/controller/local_player_controller.cpp
+@@ -43,6 +43,7 @@
+ #include "network/protocols/game_protocol.hpp"
+ #include "network/race_event_manager.hpp"
+ #include "network/rewind_manager.hpp"
++#include "race/math_race.hpp"
+ #include "race/history.hpp"
+ #include "states_screens/race_gui_base.hpp"
+ #include "tracks/track.hpp"
+@@ -179,6 +180,12 @@ bool LocalPlayerController::action(PlayerAction action, int value,
+         return true;
+     }
+ 
++    // Sala16 math race: the fire action is only sent when the student
++    // solves the problem on screen
++    if (action == PA_FIRE && MathRace::blocksManualFire(m_kart) &&
++        !MathRace::isSendingFire())
++        return false;
++
+     if (action == PA_ACCEL && value != 0 && !m_has_started)
+     {
+         m_has_started = true;
+diff --git a/src/karts/kart.cpp b/src/karts/kart.cpp
+index 338b95d..b40c5c5 100644
+--- a/src/karts/kart.cpp
++++ b/src/karts/kart.cpp
+@@ -76,6 +76,8 @@
+ #include "physics/btKartRaycast.hpp"
+ #include "physics/physics.hpp"
+ #include "race/history.hpp"
++#include "race/math_race.hpp"
++#include "race/race_manager.hpp"
+ #include "tracks/terrain_info.hpp"
+ #include "tracks/drive_graph.hpp"
+ #include "tracks/drive_node.hpp"
+@@ -135,6 +137,8 @@ Kart::Kart (const std::string& ident, unsigned int world_kart_id,
+     m_consumption_per_tick = stk_config->ticks2Time(1) *
+                              m_kart_properties->getNitroConsumption();
+     m_fire_clicked         = 0;
++    m_math_pending_nitro   = 0.0f;
++    m_math_slow_op         = 0;
+     m_default_suspension_force = 0.0f;
+     m_boosted_ai           = false;
+     m_type                 = RaceManager::KT_AI;
+@@ -378,6 +382,8 @@ void Kart::reset()
+     m_min_nitro_ticks      = 0;
+     m_energy_to_min_ratio  = 0;
+     m_collected_energy     = 0;
++    m_math_pending_nitro   = 0.0f;
++    m_math_slow_op         = 0;
+     m_bounce_back_ticks    = 0;
+     m_brake_ticks          = 0;
+     m_ticks_last_crash     = 0;
+@@ -501,6 +507,42 @@ void Kart::setSlowdown(unsigned int category, float max_speed_fraction,
+     m_max_speed->setSlowdown(category, max_speed_fraction,  fade_in_time);
+ }   // setSlowdown
+ 
++// -----------------------------------------------------------------------------
++/** Sala16 math race: slows the kart (bubblegum strength) for the given time
++ *  (parachute times), until the student solves the problem on screen. */
++void Kart::mathSlow(uint8_t op, float seconds)
++{
++    if (isEliminated() || hasFinishedRace())
++        return;
++    m_math_slow_op = op;
++    m_max_speed->setSlowdown(MaxSpeed::MS_DECREASE_BUBBLE,
++        m_kart_properties->getBubblegumSpeedFraction(),
++        stk_config->time2Ticks(m_kart_properties->getBubblegumFadeInTime()),
++        stk_config->time2Ticks(seconds));
++    if (!RewindManager::get()->isRewinding())
++        getNextEmitter()->play(getSmoothedXYZ(), m_goo_sound);
++}   // mathSlow
++
++// -----------------------------------------------------------------------------
++bool Kart::mathIsSlowed() const
++{
++    return m_max_speed->getSpeedDecreaseTicksLeft(
++        MaxSpeed::MS_DECREASE_BUBBLE) > 0;
++}   // mathIsSlowed
++
++// -----------------------------------------------------------------------------
++int Kart::mathSlowTicksLeft() const
++{
++    return m_max_speed->getSpeedDecreaseTicksLeft(
++        MaxSpeed::MS_DECREASE_BUBBLE);
++}   // mathSlowTicksLeft
++
++// -----------------------------------------------------------------------------
++void Kart::mathCancelSlow()
++{
++    m_max_speed->setSlowdown(MaxSpeed::MS_DECREASE_BUBBLE, 1.0f, 0, 0);
++}   // mathCancelSlow
++
+ // -----------------------------------------------------------------------------
+ float Kart::getCurrentMaxSpeed() const
+ {
+@@ -1141,16 +1183,31 @@ void Kart::collectedItem(ItemState *item_state)
+     float old_energy          = m_collected_energy;
+     const Item::ItemType type = item_state->getType();
+ 
++    const bool math_race = RaceManager::get()->isMathMode();
+     switch (type)
+     {
+     case Item::ITEM_BANANA:
+-        m_attachment->hitBanana(item_state);
++        // Sala16: in the math race a banana is a subtraction (slowdown)
++        if (math_race)
++            mathSlow(MathRace::OP_SUB,
++                m_kart_properties->getParachuteDuration());
++        else
++            m_attachment->hitBanana(item_state);
+         break;
+     case Item::ITEM_NITRO_SMALL:
+-        m_collected_energy += m_kart_properties->getNitroSmallContainer();
++        // Sala16: in the math race the nitro waits for a solved addition
++        // (single player: the AI karts don't type, the nitro goes straight
++        // to their tank)
++        if (math_race && MathRace::typesAnswers(this))
++            m_math_pending_nitro += m_kart_properties->getNitroSmallContainer();
++        else
++            m_collected_energy += m_kart_properties->getNitroSmallContainer();
+         break;
+     case Item::ITEM_NITRO_BIG:
+-        m_collected_energy += m_kart_properties->getNitroBigContainer();
++        if (math_race && MathRace::typesAnswers(this))
++            m_math_pending_nitro += m_kart_properties->getNitroBigContainer();
++        else
++            m_collected_energy += m_kart_properties->getNitroBigContainer();
+         break;
+     case Item::ITEM_BONUS_BOX  :
+         {
+@@ -1183,6 +1240,8 @@ void Kart::collectedItem(ItemState *item_state)
+ 
+     if ( m_collected_energy > m_kart_properties->getNitroMax())
+         m_collected_energy = m_kart_properties->getNitroMax();
++    if (m_math_pending_nitro > m_kart_properties->getNitroMax())
++        m_math_pending_nitro = m_kart_properties->getNitroMax();
+     m_controller->collectedItem(*item_state, old_energy);
+ 
+ }   // collectedItem
+@@ -1642,7 +1701,30 @@ void Kart::update(int ticks)
+ 
+     if(!m_controls.getFire()) m_fire_clicked = 0;
+ 
+-    if(m_controls.getFire() && !m_fire_clicked && !m_kart_animation)
++    if(m_controls.getFire() && !m_fire_clicked && !m_kart_animation &&
++       RaceManager::get()->isMathMode() && MathRace::typesAnswers(this) &&
++       !World::getWorld()->isStartPhase() &&
++       (mathIsSlowed() || m_math_pending_nitro > 0.0f))
++    {
++        // Sala16 math race: the student solved the problem shown on screen.
++        // Same priority as the problem shown by MathRace on the client:
++        // 1) get rid of a slowdown, 2) nitro of a can, 3) the powerup.
++        Log::verbose("MathRace", "solved kart %d %s tick %d%s",
++            getWorldKartId(), mathIsSlowed() ? "ESCAPE" : "NITRO",
++            World::getWorld()->getTicksSinceStart(),
++            RewindManager::get()->isRewinding() ? " (rewind)" : "");
++        if (mathIsSlowed())
++            mathCancelSlow();
++        else
++        {
++            m_collected_energy += m_math_pending_nitro;
++            if (m_collected_energy > m_kart_properties->getNitroMax())
++                m_collected_energy = m_kart_properties->getNitroMax();
++            m_math_pending_nitro = 0.0f;
++        }
++        m_fire_clicked = 1;
++    }
++    else if(m_controls.getFire() && !m_fire_clicked && !m_kart_animation)
+     {
+         if (m_powerup->getType() != PowerupManager::POWERUP_NOTHING)
+         {
+diff --git a/src/karts/kart.hpp b/src/karts/kart.hpp
+index 0fe118c..be73fb6 100644
+--- a/src/karts/kart.hpp
++++ b/src/karts/kart.hpp
+@@ -220,6 +220,14 @@ protected:
+     /** True if fire button was pushed and not released */
+     bool         m_fire_clicked;
+ 
++    /** Sala16 math race: nitro of collected cans waiting for the student to
++     *  solve an addition (saved in the rewind state). */
++    float        m_math_pending_nitro;
++
++    /** Sala16 math race: operation that caused the current slowdown
++     *  (MathRace::OP_SUB or MathRace::OP_DIV), only used for display. */
++    uint8_t      m_math_slow_op;
++
+     /** True if the kart has been selected to have a boosted ai */
+     bool         m_boosted_ai;
+ 
+@@ -362,6 +370,22 @@ public:
+     virtual void   setSlowdown(unsigned int category, float max_speed_fraction,
+                                int fade_in_time) OVERRIDE;
+     // ----------------------------------------------------------------------------------------
++    // Sala16 math race
++    /** Slows this kart down for 'seconds' (strength of a bubblegum),
++     *  the student can get rid of it by solving a problem. */
++    void           mathSlow(uint8_t op, float seconds);
++    /** True if the kart is slowed by the math race. */
++    bool           mathIsSlowed() const;
++    /** Ticks left of the math slowdown. */
++    int            mathSlowTicksLeft() const;
++    /** Removes the math slowdown (problem solved). */
++    void           mathCancelSlow();
++    /** Operation that caused the slowdown (display only). */
++    uint8_t        mathSlowOp() const               { return m_math_slow_op; }
++    /** Nitro waiting for a solved addition. */
++    float          mathPendingNitro() const   { return m_math_pending_nitro; }
++    void           setMathPendingNitro(float n) { m_math_pending_nitro = n; }
++    // ----------------------------------------------------------------------------------------
+     virtual int   getSpeedIncreaseTicksLeft(unsigned int category) const OVERRIDE;
+     // ----------------------------------------------------------------------------------------
+     virtual float  getSpeed() const OVERRIDE { return m_speed; }
+diff --git a/src/karts/kart_rewinder.cpp b/src/karts/kart_rewinder.cpp
+index ddde87d..5c024fb 100644
+--- a/src/karts/kart_rewinder.cpp
++++ b/src/karts/kart_rewinder.cpp
+@@ -209,6 +209,10 @@ BareNetworkString* KartRewinder::saveState(std::vector<std::string>* ru)
+         bool_for_each_data_2 |= (1 << 3);
+     if (m_bubblegum_torque_sign)
+         bool_for_each_data_2 |= (1 << 4);
++    // Sala16 math race: nitro waiting for a solved addition (only used in
++    // math races, so normal races keep the original state format)
++    if (m_math_pending_nitro > 0.0f)
++        bool_for_each_data_2 |= (1 << 5);
+     buffer->addUInt8(bool_for_each_data_2);
+ 
+     if (m_bubblegum_ticks > 0)
+@@ -219,6 +223,8 @@ BareNetworkString* KartRewinder::saveState(std::vector<std::string>* ru)
+         buffer->addUInt16(m_invulnerable_ticks);
+     if (getEnergy() > 0.0f)
+         buffer->addFloat(getEnergy());
++    if (m_math_pending_nitro > 0.0f)
++        buffer->addFloat(m_math_pending_nitro);
+ 
+     // 3) Kart animation status or physics values (transform and velocities)
+     // -------------------------------------------
+@@ -305,6 +311,7 @@ void KartRewinder::restoreState(BareNetworkString *buffer, int count)
+     bool read_attachment = ((bool_for_each_data_2 >> 2) & 1) == 1;
+     bool read_powerup = ((bool_for_each_data_2 >> 3) & 1) == 1;
+     m_bubblegum_torque_sign = ((bool_for_each_data_2 >> 4) & 1) == 1;
++    bool read_math_nitro = ((bool_for_each_data_2 >> 5) & 1) == 1;
+ 
+     if (read_bubblegum)
+         m_bubblegum_ticks = buffer->getUInt16();
+@@ -329,6 +336,11 @@ void KartRewinder::restoreState(BareNetworkString *buffer, int count)
+     else
+         setEnergy(0.0f);
+ 
++    if (read_math_nitro)
++        m_math_pending_nitro = buffer->getFloat();
++    else
++        m_math_pending_nitro = 0.0f;
++
+     // 3) Kart animation status or transform and velocities
+     // -----------
+     if (has_animation_in_state)
+diff --git a/src/karts/max_speed.hpp b/src/karts/max_speed.hpp
+index ac7fa46..f13aad6 100644
+--- a/src/karts/max_speed.hpp
++++ b/src/karts/max_speed.hpp
+@@ -197,6 +197,12 @@ public:
+     int   getSpeedIncreaseTicksLeft(unsigned int category);
+     int   isSpeedIncreaseActive(unsigned int category);
+     int   isSpeedDecreaseActive(unsigned int category);
++    /** Sala16: ticks left of a timed slowdown (0 if not active). */
++    int   getSpeedDecreaseTicksLeft(unsigned int category) const
++    {
++        return m_speed_decrease[category].isActive() ?
++            m_speed_decrease[category].getTimeLeft() : 0;
++    }
+     void  update(int ticks);
+     void  reset();
+     void  saveState(BareNetworkString *buffer) const;
+diff --git a/src/modes/world.cpp b/src/modes/world.cpp
+index d61405b..f4c741a 100644
+--- a/src/modes/world.cpp
++++ b/src/modes/world.cpp
+@@ -1254,7 +1254,10 @@ Highscores* World::getHighscores() const
+ {
+     if (isNetworkWorld() || !m_use_highscores) return NULL;
+ 
+-    const Highscores::HighscoreType type = "HST_" + getIdent();
++    Highscores::HighscoreType type = "HST_" + getIdent();
++    // Sala16: the math race keeps its own records
++    if (RaceManager::get()->isMathMode())
++        type += "_MATH";
+ 
+     Highscores * highscores =
+         highscore_manager->getHighscores(type,
+diff --git a/src/network/child_loop.cpp b/src/network/child_loop.cpp
+index ee03245..b7228d7 100644
+--- a/src/network/child_loop.cpp
++++ b/src/network/child_loop.cpp
+@@ -79,6 +79,12 @@ float ChildLoop::getLimitedDt()
+ void ChildLoop::run()
+ {
+     VS::setThreadName("ChildLoop");
++#ifdef WIN32
++    // Sala16: the server created from the menu runs inside the creator's
++    // game, keep its simulation ahead of the creator's rendering so all
++    // players get a steady server
++    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
++#endif
+     STKProcess::init(PT_CHILD);
+ 
+     GUIEngine::disableGraphics();
+diff --git a/src/network/protocols/client_lobby.cpp b/src/network/protocols/client_lobby.cpp
+index 09bc3fd..9dc8023 100644
+--- a/src/network/protocols/client_lobby.cpp
++++ b/src/network/protocols/client_lobby.cpp
+@@ -334,6 +334,26 @@ void ClientLobby::addAllPlayers(Event* event)
+         RaceManager::get()->setFlagDeactivatedTicks(flag_deactivated_time);
+     }
+     getPlayersAddonKartType(data, players);
++    // Sala16 math race marker (absent in normal races and old servers)
++    bool math_mode = false;
++    int math_table = 10;
++    int math_op = 0, math_level = 1;
++    if (data.size() >= 2)
++    {
++        if (data.getUInt8() == 'M')
++        {
++            math_mode = true;
++            math_table = data.getUInt8();
++            // Sala16 v6: problems of the whole race
++            if (data.size() >= 2)
++            {
++                math_op = data.getUInt8();
++                math_level = data.getUInt8();
++            }
++        }
++    }
++    RaceManager::get()->setMathMode(math_mode, math_table);
++    RaceManager::get()->setMathChoice(math_op, math_level);
+     configRemoteKart(players, isSpectator() ? 1 :
+         (int)NetworkConfig::get()->getNetworkPlayers().size());
+     loadWorld();
+diff --git a/src/network/protocols/server_lobby.cpp b/src/network/protocols/server_lobby.cpp
+index 2006512..e199048 100644
+--- a/src/network/protocols/server_lobby.cpp
++++ b/src/network/protocols/server_lobby.cpp
+@@ -568,15 +568,16 @@ void ServerLobby::changeTeam(Event* event)
+     auto& player = event->getPeer()->getPlayerProfiles().at(local_id);
+     auto red_blue = STKHost::get()->getAllPlayersTeamInfo();
+     // At most 7 players on each team (for live join)
++    // Sala16: 8 per team (16 players)
+     if (player->getTeam() == KART_TEAM_BLUE)
+     {
+-        if (red_blue.first >= 7)
++        if (red_blue.first >= SALA16_MAX_ARENA_PLAYERS / 2)
+             return;
+         player->setTeam(KART_TEAM_RED);
+     }
+     else
+     {
+-        if (red_blue.second >= 7)
++        if (red_blue.second >= SALA16_MAX_ARENA_PLAYERS / 2)
+             return;
+         player->setTeam(KART_TEAM_BLUE);
+     }
+@@ -1149,6 +1150,15 @@ NetworkString* ServerLobby::getLoadWorldMessage(
+     }
+     for (unsigned i = 0; i < players.size(); i++)
+         players[i]->getKartData().encode(load_world_message);
++    // Sala16 math race marker, appended at the end (only in math races)
++    if (ServerConfig::m_math_mode)
++    {
++        load_world_message->addUInt8('M')
++            .addUInt8((uint8_t)ServerConfig::m_math_table)
++            // Sala16 v6: problems of the whole race
++            .addUInt8((uint8_t)ServerConfig::m_math_op)
++            .addUInt8((uint8_t)ServerConfig::m_math_level);
++    }
+     return load_world_message;
+ }   // getLoadWorldMessage
+ 
+@@ -1650,6 +1660,11 @@ void ServerLobby::update(int ticks)
+         break;
+     case LOAD_WORLD:
+         Log::info("ServerLobbyRoom", "Starting the race loading.");
++        // Sala16 math race (sent to clients in the load world message)
++        RaceManager::get()->setMathMode(ServerConfig::m_math_mode,
++            ServerConfig::m_math_table);
++        RaceManager::get()->setMathChoice(ServerConfig::m_math_op,
++            ServerConfig::m_math_level);
+         // This will create the world instance, i.e. load track and karts
+         loadWorld();
+         m_state = WAIT_FOR_WORLD_LOADED;
+@@ -2661,6 +2676,37 @@ void ServerLobby::connectionRequested(Event* event)
+         caps.insert(cap);
+     }
+     event->getPeer()->setClientCapabilities(caps);
++    // Sala16: the math race (v2) and battles / soccer with 16 players (v3)
++    // need the same game version on every computer
++    const std::set<std::string>& sala16_caps =
++        event->getPeer()->getClientCapabilities();
++    const bool sala16_team_or_battle = ServerConfig::m_server_mode == 6 ||
++        ServerConfig::m_server_mode == 7 || ServerConfig::m_server_mode == 8;
++    // (v6: the math race needs the same kind of problems on every computer)
++    if ((ServerConfig::m_math_mode && sala16_caps.count("sala16_v6") == 0) ||
++        (sala16_team_or_battle && sala16_caps.count("sala16_v3") == 0))
++    {
++        // Tell the players in the lobby which computer was refused and why
++        core::stringw warn = L"Sala16: o computador ";
++        warn += StringUtils::utf8ToWide(peer->getAddress().toString(false));
++        warn += L" foi recusado porque está com outra versão do jogo. "
++            L"Rode a atualização Sala16 nele.";
++        NetworkString* chat = getNetworkString();
++        chat->setSynchronous(true);
++        chat->addUInt8(LE_CHAT).encodeString16(warn);
++        sendMessageToPeers(chat, true/*reliable*/);
++        delete chat;
++
++        NetworkString *message = getNetworkString(2);
++        message->setSynchronous(true);
++        message->addUInt8(LE_CONNECTION_REFUSED)
++                .addUInt8(RR_INCOMPATIBLE_DATA);
++        peer->sendPacket(message, true/*reliable*/, false/*encrypted*/);
++        peer->reset();
++        delete message;
++        Log::verbose("ServerLobby", "Player refused: no math race support");
++        return;
++    }
+     if (!handleAssets(data, event->getPeer()))
+         return;
+ 
+@@ -4148,8 +4194,10 @@ void ServerLobby::addLiveJoinPlaceholder(
+             else
+                 blue_count++;
+         }
+-        red_count = red_count >= 7 ? 0 : 7 - red_count;
+-        blue_count = blue_count >= 7 ? 0 : 7 - blue_count;
++        // Sala16: 8 per team
++        const int per_team = SALA16_MAX_ARENA_PLAYERS / 2;
++        red_count = red_count >= per_team ? 0 : per_team - red_count;
++        blue_count = blue_count >= per_team ? 0 : per_team - blue_count;
+         for (int i = 0; i < red_count; i++)
+         {
+             players.push_back(
+@@ -4401,8 +4449,12 @@ std::set<std::shared_ptr<STKPeer>> ServerLobby::getSpectatorsByLimit()
+         player_limit = std::min(player_limit, (unsigned)ServerConfig::m_max_players_in_game);
+ 
+     // only 10 players allowed for battle or soccer
++    // Sala16: free-for-all battles take the whole classroom (16 players, the
++    // arenas get extra start positions)
++    // Sala16: battles and soccer take the whole classroom (16 players, 8 per
++    // team), the arenas and fields get extra start positions if needed
+     if (RaceManager::get()->isBattleMode() || RaceManager::get()->isSoccerMode())
+-        player_limit = std::min(player_limit, 10u);
++        player_limit = std::min(player_limit, (unsigned)SALA16_MAX_ARENA_PLAYERS);
+ 
+     unsigned ingame_players = 0, waiting_players = 0, total_players = 0;
+     STKHost::get()->updatePlayers(&ingame_players, &waiting_players, &total_players);
+diff --git a/src/network/server_config.cpp b/src/network/server_config.cpp
+index c58bfe6..9ceeb9c 100644
+--- a/src/network/server_config.cpp
++++ b/src/network/server_config.cpp
+@@ -43,6 +43,7 @@ static std::vector<UserConfigParam*> g_server_params;
+ #include "network/protocols/lobby_protocol.hpp"
+ #include "network/stk_host.hpp"
+ #include "race/race_manager.hpp"
++#include "tracks/track.hpp"
+ #include "utils/string_utils.hpp"
+ 
+ #include <fstream>
+@@ -337,9 +338,11 @@ void loadServerLobbyFromConfig()
+     unsigned difficulty = m_server_difficulty;
+     RaceManager::get()->setDifficulty(RaceManager::Difficulty(difficulty));
+ 
++    // Sala16: free-for-all battles with up to 16 players (the arenas get
++    // extra start positions), the original limit was 10
+     if (RaceManager::get()->getMinorMode() == RaceManager::MINOR_MODE_FREE_FOR_ALL &&
+-        m_server_max_players > 10)
+-        m_server_max_players = 10;
++        m_server_max_players > SALA16_MAX_ARENA_PLAYERS)
++        m_server_max_players = SALA16_MAX_ARENA_PLAYERS;
+ 
+     // Parameters should only be sanity checked, not modified for interpretation (see #5173).
+     // A parameter of 0 here means no limit is to be applied.
+diff --git a/src/network/server_config.hpp b/src/network/server_config.hpp
+index 4377885..da7dbb7 100644
+--- a/src/network/server_config.hpp
++++ b/src/network/server_config.hpp
+@@ -449,6 +449,23 @@ namespace ServerConfig
+         "If true this server will allow AI instance to be connected from "
+         "anywhere. (other than LAN network only)"));
+ 
++    SERVER_CFG_PREFIX BoolServerConfigParam m_math_mode
++        SERVER_CFG_DEFAULT(BoolServerConfigParam(false, "math-mode",
++        "Sala16: math race (Corrida Matematica). Item boxes, bananas and "
++        "nitro give math problems; only for normal races."));
++
++    SERVER_CFG_PREFIX IntServerConfigParam m_math_table
++        SERVER_CFG_DEFAULT(IntServerConfigParam(10, "math-table",
++        "Sala16: highest times table (1-10) used in the math race."));
++
++    SERVER_CFG_PREFIX IntServerConfigParam m_math_op
++        SERVER_CFG_DEFAULT(IntServerConfigParam(0, "math-op",
++        "Sala16 v6: problems of the math race: 0 = everything mixed, "
++        "1-4 = only +, -, x or /."));
++    SERVER_CFG_PREFIX IntServerConfigParam m_math_level
++        SERVER_CFG_DEFAULT(IntServerConfigParam(1, "math-level",
++        "Sala16 v6: level: 1-10 = only N, 11-19 = up to N (2-10)."));
++
+     // ========================================================================
+     /** Server version, will be advanced if there are protocol changes. */
+     static const uint32_t m_server_version = 6;
+diff --git a/src/network/stk_host.cpp b/src/network/stk_host.cpp
+index 9cfec4a..47da39b 100644
+--- a/src/network/stk_host.cpp
++++ b/src/network/stk_host.cpp
+@@ -320,6 +320,7 @@ void STKHost::init()
+     m_authorised       = false;
+     m_network          = NULL;
+     m_exit_timeout.store(std::numeric_limits<uint64_t>::max());
++    m_pending_disconnects.store(0);
+     m_client_ping.store(0);
+ 
+     // Start with initialising ENet
+@@ -740,10 +741,20 @@ void STKHost::disconnectAllPeers(bool timeout_waiting)
+     std::lock_guard<std::mutex> lock(m_peers_mutex);
+     if (!m_peers.empty() && timeout_waiting)
+     {
++        int pending = 0;
+         for (auto peer : m_peers)
++        {
++            if (!peer.second->isDisconnected())
++                pending++;
+             peer.second->disconnect();
+-        // Wait for at most 2 seconds for disconnect event to be generated
+-        m_exit_timeout.store(StkTime::getMonoTimeMs() + 2000);
++        }
++        if (pending == 0)
++            pending = 1;
++        m_pending_disconnects.store(pending);
++        // Sala16: wait for at most 3 seconds for the disconnect events of
++        // all peers, so ENet can resend the disconnect to clients that lost
++        // it (common on Wi-Fi), otherwise they stay in a dead lobby
++        m_exit_timeout.store(StkTime::getMonoTimeMs() + 3000);
+     }
+     m_peers.clear();
+ }   // disconnectAllPeers
+@@ -796,6 +807,11 @@ void STKHost::mainLoop(ProcessType pt)
+     if (pt == PT_CHILD)
+         thread_name += "_child";
+     VS::setThreadName(thread_name.c_str());
++#ifdef WIN32
++    // Sala16: network thread of the server created from the menu
++    if (pt == PT_CHILD)
++        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
++#endif
+ 
+     STKProcess::init(pt);
+     Log::info("STKHost", "Listening has been started.");
+@@ -1094,12 +1110,17 @@ void STKHost::mainLoop(ProcessType pt)
+             {
+                 Log::flushBuffers();
+ 
+-                // If used a timeout waiting disconnect, exit now
++                // If used a timeout waiting disconnect, exit now when all
++                // peers have acknowledged it (Sala16)
+                 if (m_exit_timeout.load() !=
+                     std::numeric_limits<uint64_t>::max())
+                 {
+-                    m_exit_timeout.store(0);
+-                    break;
++                    if (m_pending_disconnects.fetch_sub(1) <= 1)
++                    {
++                        m_exit_timeout.store(0);
++                        break;
++                    }
++                    continue;
+                 }
+                 // Use the previous stk peer so protocol can see the network
+                 // profile and handle it for disconnection
+diff --git a/src/network/stk_host.hpp b/src/network/stk_host.hpp
+index 3203f9b..6cb7424 100644
+--- a/src/network/stk_host.hpp
++++ b/src/network/stk_host.hpp
+@@ -123,6 +123,11 @@ private:
+     /** Use as a timeout to waiting a disconnect event when exiting. */
+     std::atomic<uint64_t> m_exit_timeout;
+ 
++    /** Sala16: number of peers whose disconnect acknowledgement is still
++     *  awaited while shutting down, so all clients are told the server
++     *  closed (not only the first one that answers). */
++    std::atomic<int> m_pending_disconnects;
++
+     /** An error message, which is set by a protocol to be displayed
+      *  in the GUI. */
+     irr::core::stringw m_error_message;
+diff --git a/src/network/stk_peer.cpp b/src/network/stk_peer.cpp
+index bfd6ea1..40bd7e8 100644
+--- a/src/network/stk_peer.cpp
++++ b/src/network/stk_peer.cpp
+@@ -54,6 +54,11 @@ STKPeer::STKPeer(ENetPeer *enet_peer, STKHost* host, uint32_t host_id)
+     m_last_activity.store((int64_t)StkTime::getMonoTimeMs());
+     m_last_message.store(0);
+     m_consecutive_messages = 0;
++    // Sala16: in LAN games (classroom, Wi-Fi adapters) tolerate longer
++    // network stalls before ENet drops the connection: 15s instead of 5s
++    // (minimum) and 45s instead of 30s (maximum)
++    if (NetworkConfig::get()->isLAN())
++        enet_peer_timeout(m_enet_peer, 0, 15000, 45000);
+ }   // STKPeer
+ 
+ //-----------------------------------------------------------------------------
+diff --git a/src/race/math_race.cpp b/src/race/math_race.cpp
+new file mode 100644
+index 0000000..443dd6a
+--- /dev/null
++++ b/src/race/math_race.cpp
+@@ -0,0 +1,674 @@
++//  SuperTuxKart - a fun racing game with go-kart
++//  Sala16 "Corrida Matematica" (math race) for classroom LAN games.
++//
++//  This program is free software; you can redistribute it and/or
++//  modify it under the terms of the GNU General Public License
++//  as published by the Free Software Foundation; either version 3
++//  of the License, or (at your option) any later version.
++
++#include "race/math_race.hpp"
++
++#include "audio/sfx_manager.hpp"
++#include "config/stk_config.hpp"
++#include "guiengine/engine.hpp"
++#include "guiengine/modaldialog.hpp"
++#include "guiengine/scalable_font.hpp"
++#include "guiengine/widgets/spinner_widget.hpp"
++#include "graphics/2dutils.hpp"
++#include "input/input.hpp"
++#include "items/powerup.hpp"
++#include "karts/controller/controller.hpp"
++#include "karts/kart.hpp"
++#include "karts/kart_properties.hpp"
++#include "modes/world.hpp"
++#include "network/network_config.hpp"
++#include "network/rewind_manager.hpp"
++#include "utils/log.hpp"
++#include "race/race_manager.hpp"
++#include "states_screens/state_manager.hpp"
++#include "utils/string_utils.hpp"
++
++#include <cstdio>
++
++#include <Keycodes.h>
++
++#include <algorithm>
++#include <chrono>
++#include <random>
++#include <set>
++#include <string>
++
++using namespace irr;
++
++namespace MathRace
++{
++// ============================================================================
++// Simulation (server and clients)
++// ============================================================================
++void hitBonusBox(AbstractKart* kart, Powerup* powerup,
++                 uint64_t random_number)
++{
++    // Same (synchronised) random number used by the normal item boxes, so
++    // server and clients agree on the operation of each box.
++    Log::verbose("MathRace", "box kart %d op %d tick %d%s",
++        kart->getWorldKartId(), (int)(random_number % 4) + 1,
++        World::getWorld()->getTicksSinceStart(),
++        RewindManager::get()->isRewinding() ? " (rewind)" : "");
++    switch (random_number % 4)
++    {
++    case 0:     // + : turbo for the kart when solved
++        powerup->set(PowerupManager::POWERUP_ZIPPER, 1);
++        break;
++    case 1:     // - : slowed now, solving removes the slowdown
++    {
++        Kart* k = dynamic_cast<Kart*>(kart);
++        if (k)
++            k->mathSlow(OP_SUB,
++                        kart->getKartProperties()->getParachuteDuration());
++        break;
++    }
++    case 2:     // x : turbo for every kart when solved
++        powerup->set(PowerupManager::POWERUP_SWITCH, 1);
++        break;
++    default:    // / : slows every other kart when solved
++        powerup->set(PowerupManager::POWERUP_PARACHUTE, 1);
++        break;
++    }
++}   // hitBonusBox
++
++// ----------------------------------------------------------------------------
++void usePowerup(AbstractKart* kart, PowerupManager::PowerupType type)
++{
++    World* world = World::getWorld();
++    Log::verbose("MathRace", "use kart %d %s tick %d%s",
++        kart->getWorldKartId(),
++        type == PowerupManager::POWERUP_SWITCH ? "MUL" : "DIV",
++        world->getTicksSinceStart(),
++        RewindManager::get()->isRewinding() ? " (rewind)" : "");
++    for (unsigned int i = 0; i < world->getNumKarts(); i++)
++    {
++        AbstractKart* other = world->getKart(i);
++        if (other->isEliminated() || other->hasFinishedRace())
++            continue;
++        if (type == PowerupManager::POWERUP_SWITCH)
++        {
++            // x : the normal zipper (same duration) for everybody
++            other->handleZipper(NULL, /*play_sound*/other == kart);
++        }
++        else if (other != kart)
++        {
++            // / : the slowdown of a parachute used by another kart
++            Kart* k = dynamic_cast<Kart*>(other);
++            if (k)
++                k->mathSlow(OP_DIV, other->getKartProperties()
++                                         ->getParachuteDurationOther());
++        }
++    }
++}   // usePowerup
++
++// ============================================================================
++// Student's computer: the problem on screen
++// ============================================================================
++namespace
++{
++    enum Kind { K_NONE, K_ESCAPE, K_NITRO, K_POWERUP };
++
++    struct Problem
++    {
++        int a = 0, b = 0, answer = 0;
++        Op  op = OP_NONE;
++    };
++
++    Kind          g_kind = K_NONE;
++    Op            g_op = OP_NONE;
++    bool          g_has_problem = false;
++    Problem       g_problem, g_last_problem;
++    std::string   g_buffer;
++    float         g_feedback_time = 0.0f;
++    bool          g_feedback_ok = false;
++    Op            g_feedback_op = OP_NONE;
++    float         g_cooldown = 0.0f;
++    float         g_fire_time = -1.0f;
++    bool          g_sending_fire = false;
++    AbstractKart* g_kart = NULL;
++    std::set<int> g_keys_down;
++    std::mt19937  g_rng((unsigned)std::chrono::steady_clock::now()
++                        .time_since_epoch().count());
++
++    // ------------------------------------------------------------------------
++    int randomInt(int from, int to)
++    {
++        std::uniform_int_distribution<int> d(from, to);
++        return d(g_rng);
++    }   // randomInt
++
++    // ------------------------------------------------------------------------
++    /** "Everything mixed" (as in v2): problems as in the drill phases of
++     *  Time Zero Attack, the first number is the "base" (1 to 10), the
++     *  second goes from 0 to 9. Subtraction keeps the result >= 0 and
++     *  division is exact. */
++    Problem generateMixed(Op op, int table)
++    {
++        Problem p;
++        p.op = op;
++        int base = randomInt(1, table);
++        switch (op)
++        {
++        case OP_SUB:
++            p.a = base;
++            p.b = randomInt(0, std::min(9, base));
++            p.answer = p.a - p.b;
++            break;
++        case OP_MUL:
++            p.a = base;
++            p.b = randomInt(0, 9);
++            p.answer = p.a * p.b;
++            break;
++        case OP_DIV:
++        {
++            int q = randomInt(0, 9);
++            p.a = base * q;
++            p.b = base;
++            p.answer = q;
++            break;
++        }
++        default:
++            p.op = OP_ADD;
++            p.a = base;
++            p.b = randomInt(0, 9);
++            p.answer = p.a + p.b;
++            break;
++        }
++        return p;
++    }   // generateMixed
++
++    // ------------------------------------------------------------------------
++    /** Sala16 v5: problems of a level chosen by the teacher. "Only N": the
++     *  second number is always N (e.g. only +3: 7 + 3, only x3: 7 x 3,
++     *  only /3: 21 / 3); "up to N": the second number goes from 1 to N.
++     *  The other number goes from 1 to 10 (subtraction: the result goes
++     *  from 0 to 9, division: the result goes from 1 to 10). */
++    Problem generateLevel(Op op, int level)
++    {
++        int n = level <= 10 ? level : level - 9;
++        int b = level <= 10 ? n : randomInt(1, n);
++        Problem p;
++        p.op = op;
++        p.b = b;
++        switch (op)
++        {
++        case OP_SUB:
++            p.answer = randomInt(0, 9);
++            p.a = p.answer + b;
++            break;
++        case OP_MUL:
++            p.a = randomInt(1, 10);
++            p.answer = p.a * b;
++            break;
++        case OP_DIV:
++            p.answer = randomInt(1, 10);
++            p.a = p.answer * b;
++            break;
++        default:
++            p.op = OP_ADD;
++            p.a = randomInt(1, 10);
++            p.answer = p.a + b;
++            break;
++        }
++        return p;
++    }   // generateLevel
++
++    // ------------------------------------------------------------------------
++    Problem generate(Op op)
++    {
++        // Sala16 v6: the teacher chooses the problems of the whole race
++        // (e.g. "only +1": every problem is N + 1, whatever the effect of
++        // the box); "everything mixed": the operation follows the effect
++        const int choice_op = RaceManager::get()->getMathOp();
++        const int level = RaceManager::get()->getMathLevel();
++        Problem p;
++        for (int attempt = 0; attempt < 6; attempt++)
++        {
++            p = choice_op == 0 ? generateMixed(op, 10)
++                               : generateLevel((Op)choice_op, level);
++            if (p.a != g_last_problem.a || p.b != g_last_problem.b ||
++                p.op != g_last_problem.op)
++                break;
++        }
++        return p;
++    }   // generate
++
++    // ------------------------------------------------------------------------
++    /** What the local kart needs to solve now, with the same priority as
++     *  Kart::update: slowdown, then nitro, then the powerup. */
++    Kind desired(AbstractKart* kart, Op* op)
++    {
++        *op = OP_NONE;
++        Kart* k = dynamic_cast<Kart*>(kart);
++        if (!k || k->isEliminated() || k->hasFinishedRace())
++            return K_NONE;
++        if (k->mathIsSlowed())
++        {
++            *op = k->mathSlowOp() == OP_DIV ? OP_DIV : OP_SUB;
++            return K_ESCAPE;
++        }
++        if (k->mathPendingNitro() > 0.0f)
++        {
++            *op = OP_ADD;
++            return K_NITRO;
++        }
++        switch (k->getPowerup()->getType())
++        {
++        case PowerupManager::POWERUP_ZIPPER:    *op = OP_ADD; break;
++        case PowerupManager::POWERUP_SWITCH:    *op = OP_MUL; break;
++        case PowerupManager::POWERUP_PARACHUTE: *op = OP_DIV; break;
++        default: return K_NONE;
++        }
++        return K_POWERUP;
++    }   // desired
++
++    // ------------------------------------------------------------------------
++    const wchar_t* symbol(Op op)
++    {
++        switch (op)
++        {
++        case OP_SUB: return L"-";
++        case OP_MUL: return L"×";
++        case OP_DIV: return L"÷";
++        default:     return L"+";
++        }
++    }   // symbol
++
++    // ------------------------------------------------------------------------
++    video::SColor colorOf(Op op)
++    {
++        switch (op)
++        {
++        case OP_SUB: return video::SColor(255, 255, 160,  60);
++        case OP_MUL: return video::SColor(255, 255, 220,  70);
++        case OP_DIV: return video::SColor(255, 255, 110, 140);
++        default:     return video::SColor(255,  98, 234, 197);
++        }
++    }   // colorOf
++
++    // ------------------------------------------------------------------------
++    const wchar_t* titleOf(Kind kind, Op op)
++    {
++        // Sala16 v6: the title says the effect (the problem itself can be
++        // of any operation chosen by the teacher)
++        if (kind == K_ESCAPE)
++            return L"LENTO! Acerte a conta para se livrar";
++        if (kind == K_NITRO)
++            return L"NITRO - acerte para encher o tanque";
++        switch (op)
++        {
++        case OP_MUL: return L"TURBO PARA TODOS - acerte a conta";
++        case OP_DIV: return L"FREIO NOS OUTROS - acerte a conta";
++        default:     return L"TURBO - acerte a conta";
++        }
++    }   // titleOf
++
++    // ------------------------------------------------------------------------
++    const wchar_t* successOf(Kind kind, Op op)
++    {
++        if (kind == K_ESCAPE)   return L"Certo! Você se livrou!";
++        if (kind == K_NITRO)    return L"Certo! Nitro no tanque (tecla do nitro)";
++        switch (op)
++        {
++        case OP_MUL: return L"Certo! Turbo para todos!";
++        case OP_DIV: return L"Certo! Os outros ficaram lentos!";
++        default:     return L"Certo! Turbo!";
++        }
++    }   // successOf
++
++    Kind g_feedback_kind = K_NONE;
++
++    // ------------------------------------------------------------------------
++    void pressFire(bool pressed)
++    {
++        if (!g_kart || !g_kart->getController())
++            return;
++        g_sending_fire = true;
++        g_kart->getController()->action(PA_FIRE, pressed ? 32768 : 0);
++        g_sending_fire = false;
++    }   // pressFire
++
++    // ------------------------------------------------------------------------
++    bool canType()
++    {
++        if (!RaceManager::get()->isMathMode() || !World::getWorld())
++            return false;
++        if (StateManager::get()->getGameState() != GUIEngine::GAME)
++            return false;
++        if (GUIEngine::ModalDialog::isADialogActive())
++            return false;
++        return true;
++    }   // canType
++}   // anonymous namespace
++
++// ----------------------------------------------------------------------------
++const wchar_t* opSymbol(int op)
++{
++    return op == OP_SUB ? L"-" : op == OP_MUL ? L"\u00D7" :
++           op == OP_DIV ? L"\u00F7" : L"+";
++}   // opSymbol
++
++// ----------------------------------------------------------------------------
++core::stringw levelName(int op, int level)
++{
++    core::stringw name = level <= 10 ? L"s\u00F3 " : L"at\u00E9 ";
++    name += opSymbol(op);
++    name += StringUtils::toWString(level <= 10 ? level : level - 9);
++    return name;
++}   // levelName
++
++// ----------------------------------------------------------------------------
++core::stringw choiceName(int op, int level)
++{
++    if (op < 1 || op > 4)
++        return L"tudo misturado (+, -, \u00D7, \u00F7)";
++    return levelName(op, level < 1 || level > 19 ? 1 : level);
++}   // choiceName
++
++// ----------------------------------------------------------------------------
++void fillOpSpinner(GUIEngine::SpinnerWidget* spinner, int op)
++{
++#ifndef SERVER_ONLY
++    if (!spinner)
++        return;
++    spinner->clearLabels();
++    spinner->addLabel(L"tudo misturado");
++    spinner->addLabel(L"+ adi\u00E7\u00E3o");
++    spinner->addLabel(L"- subtra\u00E7\u00E3o");
++    spinner->addLabel(L"\u00D7 multiplica\u00E7\u00E3o");
++    spinner->addLabel(L"\u00F7 divis\u00E3o");
++    spinner->setValue(op < 0 || op > 4 ? 0 : op);
++#endif
++}   // fillOpSpinner
++
++// ----------------------------------------------------------------------------
++void fillLevelSpinner(GUIEngine::SpinnerWidget* spinner, int op, int level)
++{
++#ifndef SERVER_ONLY
++    if (!spinner)
++        return;
++    spinner->clearLabels();
++    for (int i = 1; i <= 19; i++)
++        spinner->addLabel(levelName(op < 1 ? OP_ADD : op, i));
++    // spinner values are 0-18, levels 1-19
++    spinner->setValue(level < 1 || level > 19 ? 0 : level - 1);
++    spinner->setActive(op >= 1 && op <= 4);
++#endif
++}   // fillLevelSpinner
++
++// ----------------------------------------------------------------------------
++void logSample()
++{
++    // Sala16 v6: problems chosen for this race and examples in stdout.log
++    // (to check what the teacher chose)
++    const char* names[4] = { "+", "-", "x", "/" };
++    const int choice_op = RaceManager::get()->getMathOp();
++    Log::info("MathRace", "choice op %d level %d", choice_op,
++              RaceManager::get()->getMathLevel());
++    for (int op = OP_ADD; op <= OP_DIV; op++)
++    {
++        std::string line;
++        for (int i = 0; i < 8; i++)
++        {
++            Problem p = generate((Op)op);
++            line += " " + std::to_string(p.a) + names[p.op - 1] +
++                    std::to_string(p.b) + "=" + std::to_string(p.answer);
++        }
++        Log::info("MathRace", "sample (box %s):%s", names[op - 1],
++                  line.c_str());
++    }
++}   // logSample
++
++// ----------------------------------------------------------------------------
++void resetUI()
++{
++    g_kind = K_NONE;
++    g_op = OP_NONE;
++    g_has_problem = false;
++    g_buffer.clear();
++    g_feedback_time = 0.0f;
++    g_cooldown = 0.0f;
++    g_fire_time = -1.0f;
++    g_sending_fire = false;
++    g_kart = NULL;
++    g_keys_down.clear();
++}   // resetUI
++
++// ----------------------------------------------------------------------------
++bool typesAnswers(const AbstractKart* kart)
++{
++    // Network race: unchanged (all karts are students on their computers)
++    if (NetworkConfig::get()->isNetworking())
++        return true;
++    // Single player race: only the first local player types the answers
++    World* world = World::getWorld();
++    return world && kart && world->getLocalPlayerKart(0) == kart;
++}   // typesAnswers
++
++// ----------------------------------------------------------------------------
++bool blocksManualFire(const AbstractKart* kart)
++{
++    return RaceManager::get()->isMathMode() && typesAnswers(kart);
++}   // blocksManualFire
++
++// ----------------------------------------------------------------------------
++bool isSendingFire()
++{
++    return g_sending_fire;
++}   // isSendingFire
++
++// ----------------------------------------------------------------------------
++bool handleKey(int key, int value)
++{
++    if (!canType())
++        return false;
++
++    int digit = -1;
++    if (key >= IRR_KEY_0 && key <= IRR_KEY_9)
++        digit = key - IRR_KEY_0;
++    else if (key >= IRR_KEY_NUMPAD0 && key <= IRR_KEY_NUMPAD9)
++        digit = key - IRR_KEY_NUMPAD0;
++    const bool backspace = key == IRR_KEY_BACK;
++    if (digit < 0 && !backspace)
++        return false;
++
++    // Key released, or key repeat while held down (only keys whose press
++    // was used here, so the release of the rescue key still reaches the game)
++    if (value == 0)
++        return g_keys_down.erase(key) > 0;
++    if (g_keys_down.count(key))
++        return true;
++
++    if (backspace)
++    {
++        // Backspace is also the default rescue key: it only erases a digit
++        // when something was typed (v4 fix, the rescue didn't work in the
++        // math race)
++        if (!g_has_problem || !g_kart || g_buffer.empty())
++            return false;
++        g_keys_down.insert(key);
++        g_buffer.erase(g_buffer.size() - 1);
++        return true;
++    }
++    g_keys_down.insert(key);
++
++    if (!g_has_problem || !g_kart)
++        return true;
++
++    g_buffer += char('0' + digit);
++    const std::string answer = std::to_string(g_problem.answer);
++    // As in Time Zero Attack: the answer is checked automatically when it
++    // has as many digits as the result (no Enter)
++    if (g_buffer.size() < answer.size())
++        return true;
++
++    Log::verbose("MathRace", "answer %s %s", g_buffer.c_str(),
++        g_buffer == answer ? "right" : "wrong");
++    if (g_buffer == answer)
++    {
++        g_feedback_ok = true;
++        g_feedback_kind = g_kind;
++        g_feedback_op = g_op;
++        g_feedback_time = 1.2f;
++        g_last_problem = g_problem;
++        g_has_problem = false;
++        g_buffer.clear();
++        // The solved problem is sent as the normal fire action of the kart
++        // (server and other players see the same effect)
++        pressFire(true);
++        g_fire_time = 0.15f;
++        g_cooldown = 0.5f;
++        SFXManager::get()->quickSound("energy_bar_full");
++    }
++    else
++    {
++        // Wrong answer: the same problem again, as in Time Zero Attack
++        g_feedback_ok = false;
++        g_feedback_time = 1.0f;
++        g_buffer.clear();
++        SFXManager::get()->quickSound("anvil");
++    }
++    return true;
++}   // handleKey
++
++// ----------------------------------------------------------------------------
++void updateAndDraw(AbstractKart* kart, const core::recti& viewport, float dt)
++{
++#ifndef SERVER_ONLY
++    if (!RaceManager::get()->isMathMode() || !kart ||
++        !kart->getController() ||
++        !kart->getController()->isLocalPlayerController())
++        return;
++    // Only the first local player types the answers
++    World* world = World::getWorld();
++    if (world->getLocalPlayerKart(0) != kart)
++        return;
++    g_kart = kart;
++
++    // Release the fire action of a solved problem
++    if (g_fire_time >= 0.0f)
++    {
++        g_fire_time -= dt;
++        if (g_fire_time < 0.0f)
++            pressFire(false);
++    }
++    if (g_feedback_time > 0.0f)
++        g_feedback_time -= dt;
++    if (g_cooldown > 0.0f)
++        g_cooldown -= dt;
++
++    Op op = OP_NONE;
++    Kind kind = g_cooldown > 0.0f ? K_NONE : desired(kart, &op);
++    if (g_cooldown <= 0.0f)
++    {
++        if (kind == K_NONE)
++        {
++            g_has_problem = false;
++            g_kind = K_NONE;
++            g_op = OP_NONE;
++        }
++        else if (!g_has_problem || kind != g_kind || op != g_op)
++        {
++            g_problem = generate(op);
++            Log::verbose("MathRace", "problem %d %d %d = %d",
++                g_problem.a, (int)g_problem.op, g_problem.b,
++                g_problem.answer);
++            g_has_problem = true;
++            g_kind = kind;
++            g_op = op;
++            g_buffer.clear();
++        }
++    }
++
++    if (!g_has_problem && g_feedback_time <= 0.0f)
++        return;
++
++    // ---- drawing --------------------------------------------------------
++    const int w = viewport.getWidth();
++    const int h = viewport.getHeight();
++    const int pw = std::max(w * 56 / 100, 360);
++    const int ph = std::max(h * 23 / 100, 120);
++    const int x0 = viewport.UpperLeftCorner.X + (w - pw) / 2;
++    const int y0 = viewport.UpperLeftCorner.Y + h * 14 / 100;
++    core::recti panel(x0, y0, x0 + pw, y0 + ph);
++
++    Op show_op = g_has_problem ? g_op : g_feedback_op;
++    video::SColor accent = colorOf(show_op);
++    if (g_has_problem && g_feedback_time > 0.0f && !g_feedback_ok)
++        accent = video::SColor(255, 255, 80, 80);
++    GL32_draw2DRectangle(video::SColor(200, 12, 16, 32), panel);
++    GL32_draw2DRectangle(accent, core::recti(x0, y0, x0 + pw, y0 + 5));
++
++    gui::ScalableFont* font = GUIEngine::getFont();
++    font->setBlackBorder(true);
++    const float base_scale = std::max(0.8f, (float)h / 900.0f);
++
++    // Title
++    font->setScale(base_scale);
++    core::stringw title = g_has_problem ? titleOf(g_kind, g_op)
++                                        : successOf(g_feedback_kind,
++                                                    g_feedback_op);
++    font->draw(title, core::recti(x0 + 8, y0 + 8, x0 + pw - 8,
++                                  y0 + ph * 30 / 100),
++               accent, true, true, NULL, true);
++
++    if (g_has_problem)
++    {
++        // The problem, e.g. "7 + 5 = 1_"
++        core::stringw text = StringUtils::toWString(g_problem.a);
++        text += L" ";
++        text += symbol(g_problem.op);
++        text += L" ";
++        text += StringUtils::toWString(g_problem.b);
++        text += L" = ";
++        text += StringUtils::utf8ToWide(g_buffer);
++        if (g_buffer.size() < std::to_string(g_problem.answer).size())
++            text += L"_";
++        font->setScale(base_scale * 2.6f);
++        font->draw(text, core::recti(x0, y0 + ph * 28 / 100, x0 + pw,
++                                     y0 + ph * 80 / 100),
++                   video::SColor(255, 255, 255, 255), true, true, NULL, true);
++
++        // Hint / wrong answer / time left of the slowdown
++        core::stringw hint;
++        video::SColor hint_color(255, 200, 215, 255);
++        if (g_feedback_time > 0.0f && !g_feedback_ok)
++        {
++            hint = L"Tente de novo!";
++            hint_color = video::SColor(255, 255, 110, 110);
++        }
++        else if (g_kind == K_ESCAPE)
++        {
++            Kart* k = dynamic_cast<Kart*>(kart);
++            float left = k ? stk_config->ticks2Time(k->mathSlowTicksLeft())
++                           : 0.0f;
++            char seconds[16];
++            snprintf(seconds, sizeof(seconds), "%.1f", left);
++            hint = L"Digite a resposta  \u2022  lento por mais ";
++            hint += StringUtils::utf8ToWide(seconds);
++            hint += L" s";
++            if (k)
++            {
++                float frac = std::min(1.0f, left / 3.0f);
++                GL32_draw2DRectangle(accent, core::recti(x0,
++                    y0 + ph - 6, x0 + (int)(pw * frac), y0 + ph));
++            }
++        }
++        else
++            hint = L"Digite a resposta com as teclas 0-9";
++        font->setScale(base_scale * 0.85f);
++        font->draw(hint, core::recti(x0, y0 + ph * 78 / 100, x0 + pw,
++                                     y0 + ph - 6),
++                   hint_color, true, true, NULL, true);
++    }
++    font->setScale(1.0f);
++    font->setBlackBorder(false);
++#endif
++}   // updateAndDraw
++
++}   // namespace MathRace
+diff --git a/src/race/math_race.hpp b/src/race/math_race.hpp
+new file mode 100644
+index 0000000..cf57894
+--- /dev/null
++++ b/src/race/math_race.hpp
+@@ -0,0 +1,81 @@
++//  SuperTuxKart - a fun racing game with go-kart
++//  Sala16 "Corrida Matematica" (math race) for classroom LAN games.
++//
++//  This program is free software; you can redistribute it and/or
++//  modify it under the terms of the GNU General Public License
++//  as published by the Free Software Foundation; either version 3
++//  of the License, or (at your option) any later version.
++
++#ifndef HEADER_MATH_RACE_HPP
++#define HEADER_MATH_RACE_HPP
++
++#include "items/powerup_manager.hpp"
++
++#include <rect.h>
++#include <cstdint>
++
++#include <irrString.h>
++
++class AbstractKart;
++class Powerup;
++namespace GUIEngine { class SpinnerWidget; }
++
++/** Math race: item boxes, bananas and nitro cans become math problems.
++ *  + (solved): turbo for the kart (zipper)
++ *  - (on pickup): the kart is slowed, solving removes the slowdown
++ *  x (solved): turbo for every kart
++ *  / (solved): every other kart is slowed and gets a division to escape
++ *  Nitro can: solving an addition puts the nitro in the tank.
++ *
++ *  The rules run in the simulation (server and clients alike, so they are
++ *  rewound like the rest of the game). A solved problem is sent through the
++ *  network as the normal "fire" action of the kart. The problems themselves
++ *  are generated and checked only on the student's computer. */
++namespace MathRace
++{
++    enum Op : uint8_t { OP_NONE = 0, OP_ADD, OP_SUB, OP_MUL, OP_DIV };
++
++    /** Sala16 v6: problems of the whole race, chosen by the teacher:
++     *  operation 0 = everything mixed (the operation follows the effect of
++     *  the box), 1-4 = only +, -, x or /; level 1-10 = only N (the second
++     *  number is always N), 11-19 = up to N (2-10, second number 1..N). */
++    /** Name of a choice, e.g. "só +3", "até ÷5", "tudo misturado". */
++    irr::core::stringw choiceName(int op, int level);
++    /** Fills the spinner of the operation (values 0-4). */
++    void fillOpSpinner(GUIEngine::SpinnerWidget* spinner, int op);
++    /** Fills the spinner of the level of an operation (values 0-18 =
++     *  levels 1-19), inactive with "everything mixed". */
++    void fillLevelSpinner(GUIEngine::SpinnerWidget* spinner, int op,
++                          int level);
++
++    // ---- simulation (server and clients) --------------------------------
++    /** Called instead of the normal random powerup in a math race. */
++    void hitBonusBox(AbstractKart* kart, Powerup* powerup,
++                     uint64_t random_number);
++    /** Uses the multiplication (switch slot) or division (parachute slot). */
++    void usePowerup(AbstractKart* kart, PowerupManager::PowerupType type);
++
++    // ---- student's computer only ------------------------------------------
++    /** Logs examples of the problems of each operation (race start). */
++    void logSample();
++    /** Resets the problem shown on screen (new race). */
++    void resetUI();
++    /** Keyboard hook: digits answer the problem on screen. Returns true if
++     *  the key was used. */
++    bool handleKey(int key, int value);
++    /** True if the answers of this kart are typed by a student: every kart
++     *  in a network race; in a single player race only the first local
++     *  player (AI karts and other local players don't type, their nitro goes
++     *  straight to the tank and they wait out the slowdowns). */
++    bool typesAnswers(const AbstractKart* kart);
++    /** True if manual use of the fire key of this kart must be ignored
++     *  (math race, the kart answers by typing). */
++    bool blocksManualFire(const AbstractKart* kart);
++    /** True while the math race itself is pressing fire (solved problem). */
++    bool isSendingFire();
++    /** Updates the problem of the local kart and draws it. */
++    void updateAndDraw(AbstractKart* kart,
++                       const irr::core::recti& viewport, float dt);
++}   // namespace MathRace
++
++#endif
+diff --git a/src/race/race_manager.cpp b/src/race/race_manager.cpp
+index f58d519..c3135ee 100644
+--- a/src/race/race_manager.cpp
++++ b/src/race/race_manager.cpp
+@@ -135,6 +135,10 @@ RaceManager::RaceManager()
+     m_num_local_players = 0;
+     m_hit_capture_limit = 0;
+     m_flag_return_ticks = stk_config->time2Ticks(20.0f);
++    m_math_mode = false;
++    m_math_table = 10;
++    m_math_op = 0;
++    m_math_level = 1;
+     m_flag_deactivated_ticks = stk_config->time2Ticks(3.0f);
+     m_skipped_tracks_in_gp = 0;
+     m_gp_time_target = 0.0f;
+diff --git a/src/race/race_manager.hpp b/src/race/race_manager.hpp
+index e93078c..61e344d 100644
+--- a/src/race/race_manager.hpp
++++ b/src/race/race_manager.hpp
+@@ -342,6 +342,15 @@ private:
+     unsigned int                     m_num_finished_karts;
+     unsigned int                     m_num_finished_players;
+     unsigned                         m_flag_return_ticks;
++    /** Sala16: math race (item boxes and nitro become math problems). */
++    bool                             m_math_mode;
++    /** Sala16: highest times table used for the problems (1-10). */
++    int                              m_math_table;
++    /** Sala16 v6: problems of the whole race. m_math_op: 0 = everything
++     *  mixed, 1-4 = only +, -, x or /; m_math_level: 1-10 = only N,
++     *  11-19 = up to N (2-10). */
++    int                              m_math_op;
++    int                              m_math_level;
+     unsigned                         m_flag_deactivated_ticks;
+     int                              m_coin_target;
+     float                            m_time_target;
+@@ -922,6 +931,32 @@ public:
+     // ----------------------------------------------------------------------------------------
+     void setFlagReturnTicks(unsigned ticks)    { m_flag_return_ticks = ticks; }
+     // ----------------------------------------------------------------------------------------
++    /** Sala16: enables the math race for the next race. */
++    void setMathMode(bool on, int table)
++    {
++        m_math_mode = on;
++        m_math_table = table < 1 ? 1 : (table > 10 ? 10 : table);
++    }
++    // ----------------------------------------------------------------------------------------
++    /** Sala16: true if this is a math race (only for normal races). */
++    bool isMathMode() const
++    {
++        return m_math_mode && m_minor_mode == MINOR_MODE_NORMAL_RACE;
++    }
++    // ----------------------------------------------------------------------------------------
++    int getMathTable() const                    { return m_math_table; }
++    // ----------------------------------------------------------------------------------------
++    /** Sala16 v6: problems of the whole race (see m_math_op). */
++    void setMathChoice(int op, int level)
++    {
++        m_math_op = op < 0 || op > 4 ? 0 : op;
++        m_math_level = level < 1 || level > 19 ? 1 : level;
++    }
++    // ----------------------------------------------------------------------------------------
++    int getMathOp() const                       { return m_math_op; }
++    // ----------------------------------------------------------------------------------------
++    int getMathLevel() const                    { return m_math_level; }
++    // ----------------------------------------------------------------------------------------
+     unsigned getFlagReturnTicks() const         { return m_flag_return_ticks; }
+     // ----------------------------------------------------------------------------------------
+     void setFlagDeactivatedTicks(unsigned ticks)
+diff --git a/src/states_screens/main_menu_screen.cpp b/src/states_screens/main_menu_screen.cpp
+index ccd4a46..c229719 100644
+--- a/src/states_screens/main_menu_screen.cpp
++++ b/src/states_screens/main_menu_screen.cpp
+@@ -24,6 +24,7 @@
+ #include "challenges/unlock_manager.hpp"
+ #include "config/player_manager.hpp"
+ #include "config/user_config.hpp"
++#include "race/race_manager.hpp"
+ #include "graphics/irr_driver.hpp"
+ #include "guiengine/dialog_queue.hpp"
+ #include "guiengine/scalable_font.hpp"
+@@ -144,6 +145,8 @@ void MainMenuScreen::init()
+     assert(m_user_id);
+ 
+     // reset in case we're coming back from a race
++    // Sala16: story mode, tutorial etc. are never math races
++    RaceManager::get()->setMathMode(false, 10);
+     NetworkConfig::get()->cleanNetworkPlayers();
+     StateManager::get()->resetActivePlayers();
+     input_manager->getDeviceManager()->setAssignMode(NO_ASSIGN);
+diff --git a/src/states_screens/online/create_server_screen.cpp b/src/states_screens/online/create_server_screen.cpp
+index 1e82d5d..940947b 100644
+--- a/src/states_screens/online/create_server_screen.cpp
++++ b/src/states_screens/online/create_server_screen.cpp
+@@ -32,6 +32,7 @@
+ #include "network/child_loop.hpp"
+ #include "network/socket_address.hpp"
+ #include "network/stk_host.hpp"
++#include "race/math_race.hpp"
+ #include "online/online_profile.hpp"
+ #include "states_screens/state_manager.hpp"
+ #include "states_screens/online/networking_lobby.hpp"
+@@ -66,6 +67,9 @@ void CreateServerScreen::loadedFromFile()
+     assert(m_max_players_widget != NULL);
+     int max = UserConfigParams::m_max_players.getDefaultValue();
+     m_max_players_widget->setMax(max);
++    // Sala16: 8 was the old default (and limit), offer the 16 players
++    if (UserConfigParams::m_max_players == 8)
++        UserConfigParams::m_max_players = max;
+ 
+     if (UserConfigParams::m_max_players > max)
+         UserConfigParams::m_max_players = max;
+@@ -84,6 +88,15 @@ void CreateServerScreen::loadedFromFile()
+     assert(m_options_widget != NULL);
+     m_game_mode_widget = getWidget<RibbonWidget>("gamemode");
+     assert(m_game_mode_widget != NULL);
++    // Sala16: name of the math race (the .stkgui reader has no accents)
++    Widget* math_mode = getWidget("math");
++    if (math_mode)
++        math_mode->setText(L"Corrida Matem\u00E1tica");
++    // Sala16 v6: problems of the whole math race
++    MathRace::fillOpSpinner(getWidget<SpinnerWidget>("math-op"),
++                            UserConfigParams::m_math_op);
++    MathRace::fillLevelSpinner(getWidget<SpinnerWidget>("math-level"),
++        UserConfigParams::m_math_op, UserConfigParams::m_math_level);
+     m_create_widget = getWidget<IconButtonWidget>("create");
+     assert(m_create_widget != NULL);
+     m_cancel_widget = getWidget<IconButtonWidget>("cancel");
+@@ -178,6 +191,17 @@ void CreateServerScreen::eventCallback(Widget* widget, const std::string& name,
+             m_game_mode_widget->getSelection(PLAYER_ID_GAME_MASTER);
+         updateMoreOption(selection);
+     }
++    else if (name == "math-op")
++    {
++        // Sala16 v6: the level names show the symbol of the operation
++        SpinnerWidget* op = getWidget<SpinnerWidget>("math-op");
++        SpinnerWidget* level = getWidget<SpinnerWidget>("math-level");
++        if (op && level)
++        {
++            MathRace::fillLevelSpinner(level, op->getValue(),
++                                       level->getValue() + 1);
++        }
++    }
+     else if (name == m_back_widget->m_properties[PROP_ID])
+     {
+         NetworkConfig::get()->unsetNetworking();
+@@ -185,11 +209,35 @@ void CreateServerScreen::eventCallback(Widget* widget, const std::string& name,
+     }
+ }   // eventCallback
+ 
++// ----------------------------------------------------------------------------
++/** Sala16: message of the day configured by the user (restored when the
++ *  server is not a math race). */
++static std::string g_user_motd;
++static bool g_user_motd_saved = false;
++
+ // ----------------------------------------------------------------------------
+ void CreateServerScreen::updateMoreOption(int game_mode)
+ {
++    // Sala16 v5: the level spinners of the math race
++    const char* math_ids[2] = { "math-op", "math-level" };
++    for (int i = 0; i < 2; i++)
++    {
++        SpinnerWidget* w = getWidget<SpinnerWidget>(math_ids[i]);
++        if (w)
++            w->setVisible(game_mode == 4);
++    }
+     switch (game_mode)
+     {
++        case 4:
++        {
++            // Sala16 math race (v5): level of the problems of each
++            // operation, in the 4 spinners below
++            m_more_options_text->setVisible(true);
++            m_more_options_spinner->setVisible(false);
++            m_more_options_text->setText(L"Contas da corrida "
++                L"(opera\u00E7\u00E3o e n\u00EDvel):", false);
++            break;
++        }
+         case 0:
+         case 1:
+         {
+@@ -361,6 +409,21 @@ void CreateServerScreen::createServer()
+ 
+     NetworkConfig::get()->setIsServer(false);
+ 
++    // Sala16 math race: normal race whose items are math problems
++    const bool math_race =
++        gamemode_widget->getSelection(PLAYER_ID_GAME_MASTER) == 4;
++    ServerConfig::m_math_mode = math_race;
++    if (!g_user_motd_saved)
++    {
++        g_user_motd = ServerConfig::m_motd;
++        // A math race message saved in server_config.xml by a previous
++        // math race is not a message of the user
++        if (g_user_motd.find("Corrida Matem") != std::string::npos)
++            g_user_motd.clear();
++        g_user_motd_saved = true;
++    }
++    ServerConfig::m_motd = g_user_motd;
++
+     ServerConfig::m_server_name = StringUtils::xmlEncode(name);
+     // Server always configurable if created with this screen
+     ServerConfig::m_server_configurable = true;
+@@ -381,13 +444,34 @@ void CreateServerScreen::createServer()
+     case 3:
+         ServerConfig::m_server_mode = 6;
+         break;
++    case 4:
++        // Sala16 math race
++        ServerConfig::m_server_mode = 3;
++        break;
+     }
+ 
+     ServerConfig::m_server_difficulty =
+         difficulty_widget->getSelection(PLAYER_ID_GAME_MASTER);
+     ServerConfig::m_server_max_players = max_players;
+ 
+-    if (m_more_options_spinner->isVisible())
++    if (math_race)
++    {
++        // Sala16 v6: problems of the whole race (remembered for next time)
++        SpinnerWidget* w = getWidget<SpinnerWidget>("math-op");
++        if (w) UserConfigParams::m_math_op = w->getValue();
++        w = getWidget<SpinnerWidget>("math-level");
++        if (w) UserConfigParams::m_math_level = w->getValue() + 1;
++        ServerConfig::m_math_table = 10;
++        ServerConfig::m_math_op = UserConfigParams::m_math_op;
++        ServerConfig::m_math_level = UserConfigParams::m_math_level;
++        core::stringw motd = L"Corrida Matem\u00E1tica! Contas: ";
++        motd += MathRace::choiceName(UserConfigParams::m_math_op,
++                                     UserConfigParams::m_math_level);
++        motd += L". Digite a resposta com as teclas 0-9. As caixas d\u00E3o "
++            L"turbo, lentid\u00E3o, turbo para todos ou freio nos outros.";
++        ServerConfig::m_motd = StringUtils::xmlEncode(motd);
++    }
++    else if (m_more_options_spinner->isVisible())
+     {
+         int esi = m_more_options_spinner->getValue();
+         if (gamemode_widget->getSelection(PLAYER_ID_GAME_MASTER) ==
+diff --git a/src/states_screens/race_gui.cpp b/src/states_screens/race_gui.cpp
+index bf437a1..1b0ae1c 100644
+--- a/src/states_screens/race_gui.cpp
++++ b/src/states_screens/race_gui.cpp
+@@ -27,6 +27,8 @@ using namespace irr;
+ #include "challenges/story_mode_timer.hpp"
+ #include "challenges/unlock_manager.hpp"
+ #include "config/user_config.hpp"
++#include "network/network_config.hpp"
++#include "utils/log.hpp"
+ #include "font/font_drawer.hpp"
+ #include "graphics/camera/camera.hpp"
+ #include "graphics/central_settings.hpp"
+@@ -55,6 +57,7 @@ using namespace irr;
+ #include "modes/soccer_world.hpp"
+ #include "network/protocols/client_lobby.hpp"
+ #include "race/race_manager.hpp"
++#include "race/math_race.hpp"
+ #include "states_screens/race_gui_multitouch.hpp"
+ #include "tracks/track.hpp"
+ #include "tracks/track_object_manager.hpp"
+@@ -73,6 +76,17 @@ using namespace irr;
+ RaceGUI::RaceGUI()
+ {
+     m_enabled = true;
++    MathRace::resetUI();
++    // Sala16 v6: single player math race uses the problems chosen in the
++    // race setup screen (saved in the config), also after a restart / GP
++    if (RaceManager::get()->isMathMode() &&
++        !NetworkConfig::get()->isNetworking())
++    {
++        RaceManager::get()->setMathChoice(UserConfigParams::m_math_op,
++                                          UserConfigParams::m_math_level);
++    }
++    if (RaceManager::get()->isMathMode())
++        MathRace::logSample();
+     
+     if (UserConfigParams::m_artist_debug_mode && UserConfigParams::m_hide_gui)
+         m_enabled = false;
+@@ -398,7 +412,10 @@ void RaceGUI::renderPlayerView(const Camera *camera, float dt)
+     {
+         if (m_multitouch_gui == NULL || m_multitouch_gui->isSpectatorMode())
+         {
+-            drawPowerupIcons(kart, viewport, scaling);
++            // Sala16 math race: the problem replaces the powerup icon
++            if (!RaceManager::get()->isMathMode() ||
++                !MathRace::typesAnswers(kart))
++                drawPowerupIcons(kart, viewport, scaling);
+             drawSpeedEnergyRank(kart, viewport, scaling, dt);
+         }
+     }
+@@ -406,6 +423,10 @@ void RaceGUI::renderPlayerView(const Camera *camera, float dt)
+     if (!m_is_tutorial)
+         drawLap(kart, viewport, scaling);
+     FontDrawer::endBatching();
++
++    // Sala16 math race: problem of the local player
++    if (Camera::getActiveCamera()->getMode() != Camera::CM_SPECTATOR_TOP_VIEW)
++        MathRace::updateAndDraw(const_cast<AbstractKart*>(kart), viewport, dt);
+ #endif
+ }   // renderPlayerView
+ 
+diff --git a/src/states_screens/race_setup_screen.cpp b/src/states_screens/race_setup_screen.cpp
+index 26603ef..6b601f1 100644
+--- a/src/states_screens/race_setup_screen.cpp
++++ b/src/states_screens/race_setup_screen.cpp
+@@ -25,6 +25,7 @@
+ #include "guiengine/widgets/spinner_widget.hpp"
+ #include "input/input_manager.hpp"
+ #include "io/file_manager.hpp"
++#include "race/math_race.hpp"
+ #include "race/race_manager.hpp"
+ #include "states_screens/arenas_screen.hpp"
+ #include "states_screens/easter_egg_screen.hpp"
+@@ -43,6 +44,9 @@ const int CONFIG_CODE_EASTER    = 4;
+ const int CONFIG_CODE_SOCCER    = 5;
+ const int CONFIG_CODE_GHOST     = 6;
+ const int CONFIG_CODE_LAP_TRIAL = 7;
++// Sala16: Corrida Matematica (normal race whose items are math problems)
++const int CONFIG_CODE_MATH      = 8;
++static const char* IDENT_MATH   = "sala16_math";
+ 
+ using namespace GUIEngine;
+ 
+@@ -54,8 +58,78 @@ RaceSetupScreen::RaceSetupScreen() : Screen("race_setup.stkgui")
+ 
+ // -----------------------------------------------------------------------------
+ 
++// -----------------------------------------------------------------------------
++/** Sala16 v6: shows the problem selectors of the math race only when the
++ *  "Corrida Matematica" mode is chosen. */
++void RaceSetupScreen::showMathLevels(bool show)
++{
++    const char* ids[3] = { "math_label", "math_op", "math_level" };
++    for (int i = 0; i < 3; i++)
++    {
++        Widget* w = getWidget(ids[i]);
++        if (w)
++            w->setVisible(show);
++    }
++}   // showMathLevels
++
++// -----------------------------------------------------------------------------
++/** Sala16 v6: name of the chosen mode (shown next to the confirm button). */
++static irr::core::stringw modeName(const std::string& mode)
++{
++    if (mode == IDENT_STD)
++        return RaceManager::getNameOf(RaceManager::MINOR_MODE_NORMAL_RACE);
++    if (mode == IDENT_TTRIAL)
++        return RaceManager::getNameOf(RaceManager::MINOR_MODE_TIME_TRIAL);
++    if (mode == IDENT_FTL)
++        return RaceManager::getNameOf(RaceManager::MINOR_MODE_FOLLOW_LEADER);
++    if (mode == IDENT_STRIKES)
++        return _("Battle");
++    if (mode == IDENT_SOCCER)
++        return RaceManager::getNameOf(RaceManager::MINOR_MODE_SOCCER);
++    if (mode == IDENT_EASTER)
++        return RaceManager::getNameOf(RaceManager::MINOR_MODE_EASTER_EGG);
++    if (mode == IDENT_GHOST)
++        return _("Ghost replay race");
++    if (mode == IDENT_LAP_TRIAL)
++        return _("Lap Trial");
++    if (mode == IDENT_MATH)
++        return L"Corrida Matem\u00E1tica";
++    return L"";
++}   // modeName
++
++// -----------------------------------------------------------------------------
++/** Sala16 v6: a click on a mode only chooses it, the confirm button starts
++ *  it (so the problems of the math race can be chosen first). */
++void RaceSetupScreen::chooseMode(const std::string& mode)
++{
++    m_chosen_mode = mode;
++    Widget* chosen = getWidget("chosen");
++    if (chosen)
++    {
++        irr::core::stringw text = L"Modalidade escolhida: ";
++        text += modeName(mode);
++        if (mode == IDENT_MATH)
++        {
++            text += L" (";
++            text += MathRace::choiceName(UserConfigParams::m_math_op,
++                                         UserConfigParams::m_math_level);
++            text += L")";
++        }
++        chosen->setText(text);
++    }
++    showMathLevels(mode == IDENT_MATH);
++    Widget* confirm = getWidget("confirm");
++    if (confirm)
++        confirm->setActive(!mode.empty());
++}   // chooseMode
++
++// -----------------------------------------------------------------------------
+ void RaceSetupScreen::loadedFromFile()
+ {
++    // Sala16: the .stkgui reader has no accents
++    Widget* label = getWidget("math_label");
++    if (label)
++        label->setText(L"Contas da corrida:");
+ }   // loadedFromFile
+ 
+ // -----------------------------------------------------------------------------
+@@ -68,6 +142,13 @@ void RaceSetupScreen::init()
+     assert( w != NULL );
+ 
+     RaceManager::get()->setMajorMode(RaceManager::MAJOR_MODE_SINGLE);
++    // Sala16: the math race is chosen again in this screen; problems of
++    // the whole race (v6)
++    RaceManager::get()->setMathMode(false, 10);
++    MathRace::fillOpSpinner(getWidget<SpinnerWidget>("math_op"),
++                            UserConfigParams::m_math_op);
++    MathRace::fillLevelSpinner(getWidget<SpinnerWidget>("math_level"),
++        UserConfigParams::m_math_op, UserConfigParams::m_math_level);
+     if (UserConfigParams::m_difficulty == RaceManager::DIFFICULTY_BEST &&
+         PlayerManager::getCurrentPlayer()->isLocked("difficulty_best"))
+     {
+@@ -143,6 +224,11 @@ void RaceSetupScreen::init()
+     name7 += _("Complete as many laps as possible in a given amount of time.");
+     w2->addItem(name7, IDENT_LAP_TRIAL, RaceManager::getIconOf(RaceManager::MINOR_MODE_LAP_TRIAL));
+ 
++    // Sala16: Corrida Matematica in single player
++    irr::core::stringw name8 = L"Corrida Matem\u00E1tica\n";
++    name8 += L"Caixas e nitro viram contas: digite a resposta com as teclas 0-9!";
++    w2->addItem(name8, IDENT_MATH, "/gui/icons/mode_math.png");
++
+     w2->updateItemDisplay();
+ 
+     // restore saved game mode
+@@ -172,9 +258,15 @@ void RaceSetupScreen::init()
+     case CONFIG_CODE_LAP_TRIAL:
+         w2->setSelection(IDENT_LAP_TRIAL, PLAYER_ID_GAME_MASTER, true);
+         break;
++    case CONFIG_CODE_MATH:
++        w2->setSelection(IDENT_MATH, PLAYER_ID_GAME_MASTER, true);
++        break;
+     }
+ 
+-    w2->setItemCountHint(8);
++    w2->setItemCountHint(9);
++    // Sala16 v6: the remembered mode is chosen, the confirm button starts it
++    std::string chosen = w2->getSelectionIDString(PLAYER_ID_GAME_MASTER);
++    chooseMode(chosen == "locked" ? std::string("") : chosen);
+ 
+     {
+         RibbonWidget* w = getWidget<RibbonWidget>("difficulty");
+@@ -204,12 +296,33 @@ void RaceSetupScreen::eventCallback(Widget* widget, const std::string& name,
+     {
+         assignDifficulty();
+     }
++    else if (name == "math_op" || name == "math_level")
++    {
++        saveMathLevels();
++        if (name == "math_op")
++        {
++            // the level names show the symbol of the operation
++            MathRace::fillLevelSpinner(getWidget<SpinnerWidget>("math_level"),
++                UserConfigParams::m_math_op, UserConfigParams::m_math_level);
++        }
++        chooseMode(m_chosen_mode);
++    }
+     else if (name == "gamemode")
+     {
++        // Sala16 v6: a click only chooses the mode
+         assignDifficulty();
+-
+         DynamicRibbonWidget* w = dynamic_cast<DynamicRibbonWidget*>(widget);
+-        const std::string& selectedMode = w->getSelectionIDString(PLAYER_ID_GAME_MASTER);
++        const std::string& selected =
++            w->getSelectionIDString(PLAYER_ID_GAME_MASTER);
++        if (selected == "locked")
++            unlock_manager->playLockSound();
++        else
++            chooseMode(selected);
++    }
++    else if (name == "confirm" && !m_chosen_mode.empty())
++    {
++        assignDifficulty();
++        const std::string selectedMode = m_chosen_mode;
+ 
+         if (selectedMode == IDENT_STD)
+         {
+@@ -264,6 +377,18 @@ void RaceSetupScreen::eventCallback(Widget* widget, const std::string& name,
+             UserConfigParams::m_game_mode = CONFIG_CODE_LAP_TRIAL;
+             TracksAndGPScreen::getInstance()->push();
+         }
++        else if (selectedMode == IDENT_MATH)
++        {
++            // Sala16: normal race whose item boxes, bananas and nitro are
++            // math problems (same rules as the LAN math race)
++            saveMathLevels();
++            RaceManager::get()->setMinorMode(RaceManager::MINOR_MODE_NORMAL_RACE);
++            RaceManager::get()->setMathMode(true, 10);
++            RaceManager::get()->setMathChoice(UserConfigParams::m_math_op,
++                                              UserConfigParams::m_math_level);
++            UserConfigParams::m_game_mode = CONFIG_CODE_MATH;
++            TracksAndGPScreen::getInstance()->push();
++        }
+         else if (selectedMode == "locked")
+         {
+             unlock_manager->playLockSound();
+@@ -276,6 +401,17 @@ void RaceSetupScreen::eventCallback(Widget* widget, const std::string& name,
+ 
+ }   // eventCallback
+ 
++// -----------------------------------------------------------------------------
++/** Sala16 v5: remembers the level chosen for each operation. */
++void RaceSetupScreen::saveMathLevels()
++{
++    // Sala16 v6: problems of the whole race
++    SpinnerWidget* w = getWidget<SpinnerWidget>("math_op");
++    if (w) UserConfigParams::m_math_op = w->getValue();
++    w = getWidget<SpinnerWidget>("math_level");
++    if (w) UserConfigParams::m_math_level = w->getValue() + 1;
++}   // saveMathLevels
++
+ // -----------------------------------------------------------------------------
+ /** Converts the difficulty string into a RaceManager::Difficulty value
+  *  and sets this difficulty in the user config and in the race manager.
+diff --git a/src/states_screens/race_setup_screen.hpp b/src/states_screens/race_setup_screen.hpp
+index 60ca8bf..90f2086 100644
+--- a/src/states_screens/race_setup_screen.hpp
++++ b/src/states_screens/race_setup_screen.hpp
+@@ -35,6 +35,11 @@ class RaceSetupScreen : public GUIEngine::Screen, public GUIEngine::ScreenSingle
+     void onGameModeChanged();
+ 
+     void assignDifficulty();
++    /** Sala16 v6: remembers the problems chosen for the math race. */
++    void saveMathLevels();
++    /** Sala16 v6: mode chosen by a click (started by the confirm button). */
++    std::string m_chosen_mode;
++    void chooseMode(const std::string& mode);
+ 
+ public:
+ 
+@@ -47,6 +52,9 @@ public:
+ 
+     /** \brief implement callback from parent class GUIEngine::Screen */
+     virtual void init() OVERRIDE;
++
++    /** Sala16 v6: shows or hides the problem selectors of the math race. */
++    void showMathLevels(bool show);
+ };
+ 
+ #endif
+diff --git a/src/tracks/track.cpp b/src/tracks/track.cpp
+index ef63617..de71b06 100644
+--- a/src/tracks/track.cpp
++++ b/src/tracks/track.cpp
+@@ -96,6 +96,7 @@
+ #include <SMeshBuffer.h>
+ 
+ #include <algorithm>
++#include <limits>
+ #include <iostream>
+ #include <stdexcept>
+ #include <sstream>
+@@ -659,7 +660,16 @@ void Track::loadTrackInfo()
+     if (m_is_soccer)
+     {
+         // Currently only max eight players in soccer mode
+-        m_max_arena_players = 8;
++        // Sala16: 16 players (8 per team) on fields with a navmesh, the
++        // missing start positions are generated when loading
++        m_max_arena_players = m_has_navmesh ? SALA16_MAX_ARENA_PLAYERS : 8;
++    }
++    else if (m_is_arena && m_has_navmesh &&
++             m_max_arena_players < SALA16_MAX_ARENA_PLAYERS)
++    {
++        // Sala16: free-for-all battles for the whole classroom, the missing
++        // start positions are generated on the navmesh when loading
++        m_max_arena_players = SALA16_MAX_ARENA_PLAYERS;
+     }
+ }   // loadTrackInfo
+ 
+@@ -774,6 +784,161 @@ void Track::loadArenaGraph(const XMLNode &node)
+ }   // loadArenaGraph
+ 
+ //-----------------------------------------------------------------------------
++// ----------------------------------------------------------------------------
++/** Sala16: adds start positions until there are 'count' of them, for battles
++ *  with more karts than the arena designer planned. Each new position is the
++ *  navmesh node farthest from all positions already used (deterministic, so
++ *  server and clients get the same positions), facing the arena centre.
++ */
++void Track::addArenaStartPositions(unsigned int count)
++{
++    ArenaGraph* graph = ArenaGraph::get();
++    if (!graph || m_start_transforms.size() >= count ||
++        graph->getNumNodes() == 0)
++        return;
++    const unsigned int original = (unsigned int)m_start_transforms.size();
++
++    Vec3 centre(0, 0, 0);
++    for (unsigned int n = 0; n < graph->getNumNodes(); n++)
++        centre += graph->getQuad(n)->getCenter();
++    centre /= (float)graph->getNumNodes();
++
++    std::vector<Vec3> used;
++    for (unsigned int i = 0; i < m_start_transforms.size(); i++)
++        used.push_back(Vec3(m_start_transforms[i].getOrigin()));
++
++    while (m_start_transforms.size() < count)
++    {
++        int best = -1;
++        float best_dist = -1.0f;
++        for (unsigned int n = 0; n < graph->getNumNodes(); n++)
++        {
++            const Vec3& c = graph->getQuad(n)->getCenter();
++            float nearest = std::numeric_limits<float>::max();
++            for (const Vec3& u : used)
++                nearest = std::min(nearest, (c - u).length2());
++            if (nearest > best_dist)
++            {
++                best_dist = nearest;
++                best = (int)n;
++            }
++        }
++        if (best < 0)
++            break;
++        Vec3 xyz = graph->getQuad(best)->getCenter();
++        Vec3 dir = centre - xyz;
++        float heading = atan2f(dir.getX(), dir.getZ()) * RAD_TO_DEGREE;
++        btTransform t;
++        t.setIdentity();
++        t.setOrigin(xyz);
++        t.setRotation(getArenaStartRotation(xyz, heading));
++        m_start_transforms.push_back(t);
++        used.push_back(xyz);
++    }
++    Log::info("Track", "Sala16: %u start positions added to arena %s "
++        "(%u in the arena file).", (unsigned int)m_start_transforms.size() -
++        original, m_ident.c_str(), original);
++}   // addArenaStartPositions
++
++// ----------------------------------------------------------------------------
++/** Sala16: adds start positions for team games until there are 'count'.
++ *  Index 0, 2, 4... is blue and 1, 3, 5... is red (see
++ *  World::createKartWithTeam). A new position is placed in a new row in
++ *  front of the team (towards the middle of the field), on the navmesh,
++ *  with the heading of the nearest player of the same team.
++ */
++void Track::addTeamStartPositions(unsigned int count)
++{
++    ArenaGraph* graph = ArenaGraph::get();
++    const unsigned int original = (unsigned int)m_start_transforms.size();
++    if (!graph || original >= count || original < 4)
++        return;
++
++    Vec3 middle(0, 0, 0);
++    for (unsigned int i = 0; i < original; i++)
++        middle += Vec3(m_start_transforms[i].getOrigin());
++    middle /= (float)original;
++
++    while (m_start_transforms.size() < count)
++    {
++        const unsigned int index = (unsigned int)m_start_transforms.size();
++        const unsigned int team = index % 2;
++        // Team positions (only the ones from the track file)
++        std::vector<unsigned int> mates;
++        for (unsigned int i = team; i < original; i += 2)
++            mates.push_back(i);
++        if (mates.empty())
++            break;
++        Vec3 centre(0, 0, 0);
++        for (unsigned int i : mates)
++            centre += Vec3(m_start_transforms[i].getOrigin());
++        centre /= (float)mates.size();
++
++        // Direction towards the middle of the field and the side direction
++        Vec3 forward = middle - centre;
++        forward.setY(0);
++        if (forward.length2() < 0.01f)
++            forward = Vec3(0, 0, 1);
++        forward.normalize();
++        Vec3 side(forward.getZ(), 0, -forward.getX());
++
++        // Row just in front of the frontmost player of the team
++        float front = -std::numeric_limits<float>::max();
++        float max_side = 0.0f;
++        for (unsigned int i : mates)
++        {
++            Vec3 d = Vec3(m_start_transforms[i].getOrigin()) - centre;
++            front = std::max(front, d.dot(forward));
++            max_side = std::max(max_side, fabsf(d.dot(side)));
++        }
++        // How many generated positions this team already has
++        const unsigned int extra = (index - original) / 2;
++        const float lateral[] = { 0.0f, 4.5f, -4.5f, 9.0f, -9.0f };
++        bool placed = false;
++        for (unsigned int attempt = 0; attempt < 5 && !placed; attempt++)
++        {
++            for (float ahead = 4.0f; ahead <= 12.0f && !placed; ahead += 4.0f)
++            {
++                Vec3 xyz = centre + forward * (front + ahead) +
++                    side * lateral[(extra + attempt) % 5];
++                xyz.setY(Vec3(m_start_transforms[mates[0]].getOrigin())
++                         .getY());
++                int node = Graph::UNKNOWN_SECTOR;
++                graph->findRoadSector(xyz, &node, NULL, true);
++                if (node == Graph::UNKNOWN_SECTOR)
++                    continue;
++                // Not too close to another kart
++                bool free = true;
++                for (unsigned int i = 0; i < m_start_transforms.size(); i++)
++                {
++                    if ((Vec3(m_start_transforms[i].getOrigin()) - xyz)
++                        .length2() < 9.0f)
++                        free = false;
++                }
++                if (!free)
++                    continue;
++                btTransform t;
++                t.setIdentity();
++                t.setOrigin(xyz);
++                t.setRotation(m_start_transforms[mates[0]].getRotation());
++                m_start_transforms.push_back(t);
++                placed = true;
++            }
++        }
++        if (!placed)
++        {
++            // Fallback: next to a player of the same team
++            btTransform t = m_start_transforms[mates[extra % mates.size()]];
++            t.setOrigin(t.getOrigin() + side * 2.5f + forward * 2.5f);
++            m_start_transforms.push_back(t);
++        }
++    }
++    Log::info("Track", "Sala16: %u team start positions added to %s "
++        "(%u in the track file).", (unsigned int)m_start_transforms.size() -
++        original, m_ident.c_str(), original);
++}   // addTeamStartPositions
++
++// ----------------------------------------------------------------------------
+ btQuaternion Track::getArenaStartRotation(const Vec3& xyz, float heading)
+ {
+     btQuaternion def_pos(Vec3(0, 1, 0), heading * DEGREE_TO_RAD);
+@@ -2152,6 +2317,23 @@ void Track::loadTrackModel(bool reverse_track, unsigned int mode_id)
+     loadObjects(root, path, model_def_loader, true, NULL, NULL);
+     main_loop->renderGUI(5000);
+ 
++    // Sala16: more karts than start positions in a free-for-all arena
++    if (m_is_arena && !m_is_soccer && ArenaGraph::get() &&
++        (RaceManager::get()->getMinorMode() ==
++         RaceManager::MINOR_MODE_FREE_FOR_ALL ||
++         RaceManager::get()->getMinorMode() ==
++         RaceManager::MINOR_MODE_3_STRIKES))
++    {
++        addArenaStartPositions(RaceManager::get()->getNumberOfKarts());
++    }
++    // Sala16: team games (soccer, capture the flag) with 8 per team, the
++    // positions alternate blue (even index) and red (odd index)
++    else if ((m_is_arena || m_is_soccer) && ArenaGraph::get() &&
++             RaceManager::get()->teamEnabled())
++    {
++        addTeamStartPositions(SALA16_MAX_ARENA_PLAYERS);
++    }
++
+     // If the track is low complexity, increase distances for LoD nodes
+     // Scene complexity is not computed before LoD nodes are loaded, so
+     // instead we set a variable that will be used to update the distances
+diff --git a/src/tracks/track.hpp b/src/tracks/track.hpp
+index fea9ab3..8767caf 100644
+--- a/src/tracks/track.hpp
++++ b/src/tracks/track.hpp
+@@ -111,6 +111,10 @@ struct Subtitle
+ /**
+   * \ingroup tracks
+   */
++/** Sala16: players allowed in free-for-all battles in arenas with a navmesh
++ *  (missing start positions are generated). */
++#define SALA16_MAX_ARENA_PLAYERS 16
++
+ class Track
+ {
+ private:
+@@ -621,6 +625,11 @@ public:
+     unsigned int getMaxArenaPlayers() const
+                                                 { return m_max_arena_players; }
+     // ------------------------------------------------------------------------
++    /** Sala16: generates missing start positions in an arena. */
++    void addArenaStartPositions(unsigned int count);
++    /** Sala16: generates missing team start positions (soccer, CTF). */
++    void addTeamStartPositions(unsigned int count);
++    // ------------------------------------------------------------------------
+     /** Get the number of start positions defined in the scene file. */
+     unsigned int getNumberOfStartPositions() const
+                             { return (unsigned int)m_start_transforms.size(); }
