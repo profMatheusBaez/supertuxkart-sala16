@@ -31,3 +31,21 @@ pasta do jogo), então só o `supertuxkart.exe` e 3 arquivos de `data/` mudam.
 Até a v3 o .exe era compilado com MXE (GCC 5.5); a partir da v4 usa o MinGW-w64
 GCC 13 do Ubuntu. Capacidades de rede: `sala16_math`, `sala16_v3` e (v6) `sala16_v6`, exigida
 na Corrida Matemática.
+
+# Linux
+
+Não é preciso compilar para jogar: os executáveis já estão em `ATUALIZACAO_SALA16_LINUX/arquivos`.
+
+**PC (x86_64, Ubuntu 24.04).** Com a 1.5 e o patch aplicados (passos 1 e 2 acima):
+
+```
+sudo apt install build-essential cmake ninja-build pkg-config libsdl2-dev libcurl4-openssl-dev \
+  libfreetype-dev libharfbuzz-dev libjpeg-dev libogg-dev libopenal-dev libpng-dev libssl-dev \
+  libvorbis-dev libsqlite3-dev libbluetooth-dev libshaderc-dev libsquish-dev libmcpp-dev libgl-dev zlib1g-dev
+mkdir build-linux && cd build-linux
+cmake .. -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHECK_ASSETS=OFF -DUSE_WIIUSE=OFF -DBUILD_RECORDER=OFF
+ninja
+```
+
+**Raspberry Pi 5 (aarch64).** Compilado no GitHub, em *Actions → Compilar para Raspberry Pi 5 (ARM64)*
+(`.github/workflows/pi5-arm64.yml`); o executável sai no artefato `sala16-arm64`.

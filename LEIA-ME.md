@@ -8,6 +8,7 @@ com a **Corrida Matemática**.
 | Item | Para quê |
 |---|---|
 | `ATUALIZACAO_SALA16\` | Pacote de instalação. Rode `INSTALAR_SALA16.bat` (1 = instalar, 2 = desfazer). |
+| `ATUALIZACAO_SALA16_LINUX` | Pacote já compilado para Linux 64 bits e Raspberry Pi 5. Rode `INSTALAR_SALA16_LINUX.sh` (ver `README.md`). |
 | `ATUALIZAR_STK_SALA16.txt` | O mesmo pacote num arquivo só, para o Veyon (ver abaixo). |
 | `codigo-fonte\` | `sala16-codigo-fonte.patch` (todas as mudanças sobre a tag 1.5), `mode_math.png` e os scripts de compilação. |
 | `COMO_COMPILAR.md` | Passo a passo para recompilar o .exe. |
