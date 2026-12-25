@@ -1,0 +1,71 @@
+# Compila o SuperTuxKart 1.5 Sala16 para Linux ARM 64 bits (Raspberry Pi 5).
+# Feito no Debian 12 para rodar no Raspberry Pi OS 64 bits (12 e 13) e no Ubuntu 24.04 ARM.
+name: Compilar para Raspberry Pi 5 (ARM64)
+on:
+  workflow_dispatch:
+  push:
+    branches: [linux-e-pi5]
+    paths: ['.github/workflows/pi5-arm64.yml', 'codigo-fonte/sala16-codigo-fonte.patch']
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    container: debian:bookworm
+    timeout-minutes: 90
+    steps:
+      - name: Ferramentas e bibliotecas
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl build-essential cmake ninja-build pkg-config \
+            libsdl2-dev libcurl4-openssl-dev libfreetype-dev libharfbuzz-dev libjpeg62-turbo-dev libogg-dev libopenal-dev \
+            libpng-dev libssl-dev libvorbis-dev libsqlite3-dev libbluetooth-dev libshaderc-dev libgl-dev zlib1g-dev \
+            patchelf xvfb xauth imagemagick libgl1-mesa-dri libegl1 libgl1
+      - uses: actions/checkout@v4
+      - name: Codigo-fonte 1.5 + patch Sala16
+        run: |
+          git clone -q --depth 1 -b 1.5 https://github.com/supertuxkart/stk-code.git /stk
+          cd /stk
+          git apply "$GITHUB_WORKSPACE/codigo-fonte/sala16-codigo-fonte.patch"
+          cp "$GITHUB_WORKSPACE/codigo-fonte/mode_math.png" data/gui/icons/
+      - name: Jogo oficial 1.5 para ARM64
+        run: |
+          mkdir /saida
+          cd / && curl -fsSL --retry 5 -o t.tar.gz https://github.com/supertuxkart/stk-code/releases/download/1.5/SuperTuxKart-1.5-linux-arm64.tar.gz
+          sha256sum t.tar.gz | tee -a /saida/info.txt
+          tar -xzf t.tar.gz
+      - name: Compilar
+        # A libshaderc do Debian 12 vem sem parte dos simbolos; usa a do jogo oficial, que vai junto do executavel.
+        run: |
+          mkdir /stk/build && cd /stk/build
+          cmake .. -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHECK_ASSETS=OFF -DUSE_WIIUSE=OFF -DBUILD_RECORDER=OFF \
+            -DUSE_SYSTEM_MCPP=OFF -DUSE_SYSTEM_SQUISH=OFF -DJPEG_LIBRARY="$(find /usr/lib -name libjpeg.a | head -1)" \
+            -DSHADERC_LIBRARY=/SuperTuxKart-1.5-linux-arm64/lib/libshaderc_shared.so.1
+          ninja
+          strip -o /saida/supertuxkart-sala16 bin/supertuxkart
+          patchelf --set-rpath '$ORIGIN' /saida/supertuxkart-sala16
+          cp -L /SuperTuxKart-1.5-linux-arm64/lib/libshaderc_shared.so.1 /saida/
+          if ldd /saida/supertuxkart-sala16 | grep 'not found'; then exit 1; fi
+          { uname -m; objdump -p /saida/supertuxkart-sala16 | grep NEEDED; objdump -T /saida/supertuxkart-sala16 | grep -oE 'GLIBC(XX)?_[0-9.]+' | sort -Vu; } | tee -a /saida/info.txt
+      - name: Testar com os dados oficiais
+        run: |
+          G=/SuperTuxKart-1.5-linux-arm64
+          cp -r "$GITHUB_WORKSPACE/ATUALIZACAO_SALA16/arquivos/data/." $G/data/
+          cp /saida/supertuxkart-sala16 /saida/libshaderc_shared.so.1 $G/bin/
+          export SUPERTUXKART_DATADIR=$G SUPERTUXKART_ASSETS_DIR=$G/data/ SUPERTUXKART_SAVEDIR=/save HOME=/root
+          mkdir -p /save; cd $G
+          timeout 60 bin/supertuxkart-sala16 --version
+          timeout 400 bin/supertuxkart-sala16 --no-graphics --profile-laps=1 --track=lighthouse --numkarts=4 > /saida/corrida.log 2>&1 || { tail -30 /saida/corrida.log; exit 1; }
+          echo "corrida sem video: ok"; tail -20 /saida/corrida.log
+      - name: Abrir com video (renderizacao por software)
+        continue-on-error: true
+        run: |
+          G=/SuperTuxKart-1.5-linux-arm64; cd $G
+          export SUPERTUXKART_DATADIR=$G SUPERTUXKART_ASSETS_DIR=$G/data/ SUPERTUXKART_SAVEDIR=/save2 HOME=/root SDL_AUDIODRIVER=dummy
+          mkdir -p /save2
+          timeout 200 xvfb-run -a -s "-screen 0 1024x600x24" sh -c 'bin/supertuxkart-sala16 --windowed --screensize=1024x600 --no-start-screen --track=lighthouse --numkarts=4 > /saida/video.log 2>&1 & sleep 120; import -window root /saida/tela.png; kill $!'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sala16-arm64
+          path: /saida
